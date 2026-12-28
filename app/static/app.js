@@ -20,6 +20,8 @@ const state = {
   nbrFilter: "all",
   addDashTab: "discovered",
   quickAddSubmitMode: "poll",
+  allDevSourceFilter: "all",
+  allDevCompanyFilter: "all",
   view: { x: 0, y: 0, scale: 1 },
   draggingNode: null,
   panning: null,
@@ -298,9 +300,20 @@ async function init() {
 
 async function loadTopology() {
   const t0 = performance.now();
+  // Preserve current client-side coordinates so refreshing/polling never snaps nodes back to default!
+  const prevPos = new Map();
+  for (const old of state.topology.devices || []) {
+    if (old.x != null && old.y != null) prevPos.set(old.id, { x: old.x, y: old.y });
+  }
   state.topology = await api("/api/topology");
   if (!state.topology.vips) state.topology.vips = [];
   if (!state.topology.discovered_nodes) state.topology.discovered_nodes = [];
+  for (const d of state.topology.devices) {
+    if ((d.x == null || d.y == null) && prevPos.has(d.id)) {
+      d.x = prevPos.get(d.id).x;
+      d.y = prevPos.get(d.id).y;
+    }
+  }
   assignMissingCoordinates();
   const badge = document.getElementById("modeBadge");
   badge.className = `badge badge-${state.topology.mode === "live" ? "live" : state.topology.mode === "mixed" ? "mixed" : "sample"}`;
@@ -979,7 +992,7 @@ function showTooltip(ev, d) {
   const durLine = d.last_pull_duration_ms != null ? ` • Pull: ${d.last_pull_duration_ms} ms` : "";
   tt.innerHTML = `
     <strong>${esc(d.hostname)}</strong> <span class="muted">(${esc(vendorLabel(d.vendor))})</span><br/>
-    <span class="muted">${esc(d.model || d.role)} • ${esc(d.site)}${durLine}</span><br/>
+    <span class="muted">${esc(d.company || "Default")} • ${esc(d.model || d.role)} • ${esc(d.site)}${durLine}</span><br/>
     Interfaces: ${d.interfaces.length} • Routes: ${d.routes.length} • Policies: ${d.policies.length}<br/>
     NAT: ${d.nat_rules.length} • PBR: ${d.pbr_rules.length} • VIPs: ${vips.length} • VPN: ${d.vpn_tunnels.length}<br/>
     ARP: ${d.arp_table.length} • MACs: ${d.mac_table.length} • VLANs: ${d.vlans.length}${d.f5_modules && d.f5_modules.length ? `<br/><strong>F5 Modules:</strong> ${d.f5_modules.join(" • ")}` : ""}${incHtml}
@@ -1240,7 +1253,7 @@ function openInspector(deviceId) {
   document.getElementById("inspectorDrawer").classList.remove("hidden");
   document.getElementById("inspTitle").textContent = d.hostname;
   const durMeta = d.last_pull_duration_ms != null ? ` • Pulled in ${d.last_pull_duration_ms} ms` : "";
-  document.getElementById("inspMeta").textContent = `${vendorLabel(d.vendor)} • ${d.model || d.role} • ${d.mgmt_ip || "no mgmt IP"} • ${d.source_type}${durMeta}`;
+  document.getElementById("inspMeta").textContent = `${d.company || "Default"} • ${vendorLabel(d.vendor)} • ${d.model || d.role} • ${d.mgmt_ip || "no mgmt IP"} • ${d.source_type}${durMeta}`;
   const v = state.vendors.find((x) => x.id === d.vendor);
   document.getElementById("inspOrderOps").textContent = v ? `Order of Ops: ${v.order_of_ops}` : "";
   const incBox = document.getElementById("inspIncidents");
@@ -1388,7 +1401,7 @@ async function refreshCredsList() {
         <strong>${esc(c.hostname)}</strong>
         <span class="mini-pill ${c.last_status === "success" ? "up" : c.last_status === "error" ? "down" : "info"}">${esc(c.last_status.toUpperCase())}</span>
       </div>
-      <div class="muted small">${esc(vendorLabel(c.vendor))} • ${esc(c.mgmt_ip)}:${c.port} (${esc(c.transport.toUpperCase())}) • Poll: ${c.poll_interval_sec ?? 300}s • ${c.persist_credentials ? "Encrypted" : "Session-only"}${c.last_pull_duration_ms != null ? ` • ⏱ ${c.last_pull_duration_ms} ms` : ""}</div>
+      <div class="muted small">${esc(c.company || "Default")} • ${esc(vendorLabel(c.vendor))} • ${esc(c.mgmt_ip)}:${c.port} (${esc(c.transport.toUpperCase())}) • Poll: ${c.poll_interval_sec ?? 300}s • ${c.persist_credentials ? "Encrypted" : "Session-only"}${c.last_pull_duration_ms != null ? ` • ⏱ ${c.last_pull_duration_ms} ms` : ""}</div>
       ${c.last_error ? `<div class="small" style="color:#fca5a5;margin-top:4px">${esc(c.last_error)}</div>` : ""}
       <div class="cred-item-actions">
         <button class="btn btn-accent small" data-pull="${esc(c.id)}">⚡ Pull Now</button>
@@ -1405,7 +1418,7 @@ async function refreshCredsList() {
         const res = await api(`/api/credentials/${b.dataset.pull}/pull`, { method: "POST" });
         toast(`Device pulled in ${res.duration_ms ?? "?"} ms & diagram updated!`, "success");
         await loadTopology();
-        fitView();
+        // Keep existing dragged node positions & viewport unchanged!
       } catch (err) {
         toast(`Pull failed: ${err.message}`, "error");
       } finally {
@@ -1508,8 +1521,168 @@ function renderDiscoveredTable() {
   });
 }
 
+// ---------- Dedicated All Devices & Companies Dashboard ----------
+function isDemoDevice(d) {
+  return d.source_type === "sample" || String(d.company || "").toLowerCase() === "demo";
+}
+
+function openAllDevicesDashboard() {
+  document.getElementById("allDevicesModal").classList.remove("hidden");
+  renderAllDevicesDashboard();
+}
+
+function renderAllDevicesDashboard() {
+  const devs = state.topology.devices || [];
+  const demoCnt = devs.filter(isDemoDevice).length;
+  const liveCnt = devs.filter((d) => d.source_type === "live_ssh" || d.source_type === "live_api").length;
+  const companies = Array.from(new Set(devs.map((d) => d.company || "Default"))).sort((a, b) => a.localeCompare(b));
+  const onlineCnt = devs.filter((d) => d.status !== "offline" && d.status !== "down").length;
+
+  document.getElementById("allDevKpis").innerHTML = `
+    <div class="kpi-card"><div class="kpi-label">Total Devices</div><div class="kpi-val">${devs.length}</div></div>
+    <div class="kpi-card warn"><div class="kpi-label">Demo Lab</div><div class="kpi-val">${demoCnt}</div></div>
+    <div class="kpi-card ok"><div class="kpi-label">Live Managed</div><div class="kpi-val">${liveCnt}</div></div>
+    <div class="kpi-card"><div class="kpi-label">Companies</div><div class="kpi-val">${companies.length}</div></div>
+    <div class="kpi-card ${onlineCnt < devs.length ? "crit" : "ok"}"><div class="kpi-label">Online</div><div class="kpi-val">${onlineCnt}/${devs.length}</div></div>
+  `;
+
+  // Populate Company dropdown preserving current selection
+  const compSel = document.getElementById("allDevCompanyFilter");
+  const prevComp = state.allDevCompanyFilter;
+  compSel.innerHTML = `<option value="all">All Companies (${companies.length})</option>` +
+    companies.map((c) => `<option value="${esc(c)}">${esc(c)} (${devs.filter((d) => (d.company || "Default") === c).length})</option>`).join("");
+  if (prevComp !== "all" && companies.includes(prevComp)) compSel.value = prevComp;
+  else { compSel.value = "all"; state.allDevCompanyFilter = "all"; }
+
+  const q = (document.getElementById("allDevSearch")?.value || "").trim().toLowerCase();
+  const filtered = devs.filter((d) => {
+    if (state.allDevSourceFilter === "demo" && !isDemoDevice(d)) return false;
+    if (state.allDevSourceFilter === "live" && d.source_type !== "live_ssh" && d.source_type !== "live_api") return false;
+    if (state.allDevSourceFilter === "offline_import" && d.source_type !== "offline_import") return false;
+    if (state.allDevCompanyFilter !== "all" && (d.company || "Default") !== state.allDevCompanyFilter) return false;
+    if (q) {
+      const blob = `${d.hostname} ${d.company || ""} ${d.mgmt_ip || ""} ${d.vendor} ${d.role} ${d.site || ""} ${d.source_type}`.toLowerCase();
+      if (!blob.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const wrap = document.getElementById("allDevTableWrap");
+  if (!filtered.length) {
+    wrap.innerHTML = `<div class="empty-state">No devices match your filter. Click <strong>+ Add Device</strong> to onboard a device or <strong>Load Demo</strong> to load the sample lab.</div>`;
+    return;
+  }
+  const vipsByOwner = new Map();
+  for (const v of state.topology.vips || []) {
+    vipsByOwner.set(v.owner_device_id, (vipsByOwner.get(v.owner_device_id) || 0) + 1);
+  }
+  wrap.innerHTML = `<table class="data-table"><thead><tr><th>Device</th><th>Company</th><th>Type</th><th>Vendor / Role</th><th>Mgmt IP / Site</th><th>Objects</th><th>Status / Pull</th><th>Actions</th></tr></thead><tbody>${
+    filtered.map((d) => {
+      const demo = isDemoDevice(d);
+      const comp = d.company || (demo ? "Demo" : "Default");
+      const srcBadge = demo
+        ? `<span class="mini-pill info" style="background:rgba(167,139,250,0.18);color:#ddd6fe">DEMO</span>`
+        : d.source_type === "offline_import"
+          ? `<span class="mini-pill info">OFFLINE</span>`
+          : `<span class="mini-pill up">${esc(d.source_type.replace("live_", "LIVE ").toUpperCase())}</span>`;
+      const isDown = d.status === "offline" || d.status === "down";
+      return `
+        <tr>
+          <td><strong>${esc(d.hostname)}</strong></td>
+          <td><span class="company-chip ${demo ? "demo" : ""}">${esc(comp)} <button type="button" class="company-edit-btn" data-edit-comp="${esc(d.id)}" data-cur-comp="${esc(comp)}" title="Edit company name">✎</button></span></td>
+          <td>${srcBadge}</td>
+          <td>${esc(vendorLabel(d.vendor))}<br/><span class="muted">${esc(d.role.replace("_", " "))}</span></td>
+          <td>${esc(d.mgmt_ip || "—")}<br/><span class="muted">${esc(d.site || "—")}</span></td>
+          <td class="muted">${d.interfaces.length} IF • ${d.routes.length} RT • ${vipsByOwner.get(d.id) || 0} VIP • ${d.policies.length} Pol</td>
+          <td><span class="mini-pill ${isDown ? "down" : "up"}">${isDown ? "DOWN" : "UP"}</span>${d.last_pull_duration_ms != null ? `<br/><span class="muted">${d.last_pull_duration_ms} ms</span>` : ""}</td>
+          <td style="white-space:nowrap">
+            <button type="button" class="btn btn-accent small" data-ad-poll="${esc(d.id)}" title="Poll device without moving it">↻</button>
+            <button type="button" class="btn btn-secondary small" data-ad-insp="${esc(d.id)}">Inspect</button>
+            <button type="button" class="btn btn-ghost small" data-ad-del="${esc(d.id)}" title="Delete device">🗑</button>
+          </td>
+        </tr>
+      `;
+    }).join("")
+  }</tbody></table>`;
+
+  wrap.querySelectorAll("[data-edit-comp]").forEach((btn) => {
+    btn.onclick = async () => {
+      const next = window.prompt("Enter Company / Organization Name (use 'Demo' for lab):", btn.dataset.curComp || "Default");
+      if (next === null) return;
+      try {
+        await api(`/api/devices/${encodeURIComponent(btn.dataset.editComp)}/company`, {
+          method: "PATCH",
+          body: JSON.stringify({ company: next.trim() || "Default" }),
+        });
+        toast(`Updated company to '${next.trim() || "Default"}'`, "success");
+        await loadTopology();
+        renderAllDevicesDashboard();
+      } catch (err) {
+        toast(`Update failed: ${err.message}`, "error");
+      }
+    };
+  });
+  wrap.querySelectorAll("[data-ad-poll]").forEach((btn) => {
+    btn.onclick = async () => {
+      btn.disabled = true;
+      btn.textContent = "…";
+      try {
+        const res = await api(`/api/devices/${encodeURIComponent(btn.dataset.adPoll)}/poll`, { method: "POST" });
+        toast(`Polled ${res.device.hostname} in ${res.duration_ms ?? "?"} ms`, "success");
+        await loadTopology();
+        renderAllDevicesDashboard();
+      } catch (err) {
+        toast(`Poll failed: ${err.message}`, "error");
+        btn.disabled = false;
+        btn.textContent = "↻";
+      }
+    };
+  });
+  wrap.querySelectorAll("[data-ad-insp]").forEach((btn) => {
+    btn.onclick = () => {
+      document.getElementById("allDevicesModal").classList.add("hidden");
+      openInspector(btn.dataset.adInsp);
+    };
+  });
+  wrap.querySelectorAll("[data-ad-del]").forEach((btn) => {
+    btn.onclick = async () => {
+      await api(`/api/devices/${encodeURIComponent(btn.dataset.adDel)}`, { method: "DELETE" });
+      toast("Device removed", "info");
+      await loadTopology();
+      renderAllDevicesDashboard();
+    };
+  });
+}
+
 // ---------- Event Listeners ----------
 document.getElementById("traceForm").addEventListener("submit", runTrace);
+document.getElementById("btnOpenAllDevices").onclick = openAllDevicesDashboard;
+document.getElementById("allDevCompanyFilter").onchange = (e) => { state.allDevCompanyFilter = e.target.value; renderAllDevicesDashboard(); };
+document.getElementById("allDevSearch").addEventListener("input", renderAllDevicesDashboard);
+document.querySelectorAll("#allDevSourceFilters .pill").forEach((p) => {
+  p.onclick = () => {
+    document.querySelectorAll("#allDevSourceFilters .pill").forEach((x) => x.classList.remove("active"));
+    p.classList.add("active");
+    state.allDevSourceFilter = p.dataset.srcfilter;
+    renderAllDevicesDashboard();
+  };
+});
+document.getElementById("btnAllDevAdd").onclick = () => {
+  document.getElementById("allDevicesModal").classList.add("hidden");
+  openAddDeviceDashboard("quick");
+};
+document.getElementById("btnAllDevLoadDemo").onclick = async () => {
+  await api("/api/topology/load-sample?replace=false", { method: "POST" });
+  toast("Demo lab devices loaded under Company: Demo", "success");
+  await loadTopology();
+  renderAllDevicesDashboard();
+};
+document.getElementById("btnAllDevRemoveDemo").onclick = async () => {
+  await api("/api/topology/clear?only_sample=true", { method: "POST" });
+  toast("Removed all Demo lab devices (live devices kept)", "info");
+  await loadTopology();
+  renderAllDevicesDashboard();
+};
 document.getElementById("btnOpenAddDevice").onclick = () => openAddDeviceDashboard("discovered");
 document.getElementById("btnOpenHealth").onclick = openHealthModal;
 document.getElementById("btnOpenCreds").onclick = openCredsModal;
@@ -1546,6 +1719,7 @@ document.getElementById("quickAddForm").addEventListener("submit", async (e) => 
     mgmt_ip: fd.get("mgmt_ip"),
     vendor: fd.get("vendor"),
     role: fd.get("role"),
+    company: fd.get("company") || "Default",
     site: fd.get("site") || "Main",
     transport: fd.get("transport"),
     port: parseInt(fd.get("port") || "22", 10),
@@ -1567,11 +1741,11 @@ document.getElementById("quickAddForm").addEventListener("submit", async (e) => 
     }
     e.target.reset();
     document.getElementById("qaPort").value = "22";
+    document.getElementById("qaCompany").value = "Default";
     document.getElementById("quickAddBanner").classList.add("hidden");
     await loadTopology();
     renderAddDashKpis();
     renderDiscoveredTable();
-    fitView();
   } catch (err) {
     toast(`Failed: ${err.message}`, "error");
   }
@@ -1683,6 +1857,7 @@ document.getElementById("credForm").addEventListener("submit", async (e) => {
     mgmt_ip: fd.get("mgmt_ip"),
     vendor: fd.get("vendor"),
     role: fd.get("role"),
+    company: fd.get("company") || "Default",
     site: fd.get("site"),
     transport: fd.get("transport"),
     port: parseInt(fd.get("port") || "22", 10),
@@ -1712,7 +1887,7 @@ document.getElementById("btnPullAll").onclick = async () => {
     toast(`Pulled ${ok} device(s) in ${res.total_duration_ms ?? "?"} ms${fail ? `, ${fail} failed` : ""}`, fail ? "error" : "success");
     await loadTopology();
     await refreshCredsList();
-    fitView();
+    // Keep existing dragged node positions & viewport unchanged!
   } catch (err) {
     toast(`Pull all failed: ${err.message}`, "error");
   }
@@ -1825,6 +2000,7 @@ document.getElementById("importForm").addEventListener("submit", async (e) => {
         hostname: fd.get("hostname"),
         vendor: fd.get("vendor"),
         mgmt_ip: fd.get("mgmt_ip") || "",
+        company: fd.get("company") || "Default",
         site: fd.get("site") || "Imported",
         raw_text: fd.get("raw_text"),
       }),

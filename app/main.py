@@ -202,6 +202,7 @@ def _to_public_cred(cred_id: str, data: Dict[str, Any]) -> CredentialProfilePubl
         mgmt_ip=data.get("mgmt_ip", ""),
         vendor=data.get("vendor", "cisco_ios"),
         role=data.get("role", "router"),
+        company=data.get("company", "Default"),
         site=data.get("site", "Main"),
         transport=data.get("transport", "ssh"),
         port=int(data.get("port", 22)),
@@ -427,6 +428,22 @@ def update_position(device_id: str, body: PositionUpdate) -> Dict[str, str]:
     return {"status": "ok"}
 
 
+@app.patch("/api/devices/{device_id}/company")
+def update_device_company(device_id: str, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    dev = storage.get_device(device_id)
+    if not dev:
+        raise HTTPException(status_code=404, detail="Device not found")
+    company = str(payload.get("company") or "").strip() or "Default"
+    dev.company = company
+    storage.upsert_device(dev)
+    # Keep matching credential profile in sync if present
+    for cid, rec in vault.list_all().items():
+        if rec.get("hostname", "").lower() == dev.hostname.lower() or (dev.mgmt_ip and rec.get("mgmt_ip") == dev.mgmt_ip):
+            rec["company"] = company
+            vault.put(cid, rec, persist=bool(rec.get("persist_credentials", True)))
+    return {"status": "ok", "device_id": device_id, "company": company}
+
+
 @app.delete("/api/devices/{device_id}")
 def delete_device(device_id: str) -> Dict[str, str]:
     ok = storage.delete_device(device_id)
@@ -446,6 +463,7 @@ def import_offline(req: OfflineImportRequest) -> DeviceRecord:
         role=req.role,
         source_type="offline_import",
     )
+    dev.company = (req.company or "Default").strip() or "Default"
     storage.upsert_device(dev)
     return dev
 
@@ -486,6 +504,15 @@ async def pull_single_credential(cred_id: str) -> Dict[str, Any]:
     t0 = time.perf_counter()
     try:
         dev = await pull_device(rec)
+        # Preserve existing canvas position & custom company on re-poll
+        existing = storage.get_device(dev.id)
+        if existing:
+            if dev.x is None and existing.x is not None:
+                dev.x = existing.x
+            if dev.y is None and existing.y is not None:
+                dev.y = existing.y
+            if not rec.get("company") and existing.company:
+                dev.company = existing.company
         dur = round((time.perf_counter() - t0) * 1000.0, 1)
         dev.last_pull_duration_ms = dev.last_pull_duration_ms or dur
         storage.upsert_device(dev)
@@ -535,6 +562,14 @@ async def pull_all_credentials() -> Dict[str, Any]:
         t0 = time.perf_counter()
         try:
             dev = await pull_device(rec)
+            existing = storage.get_device(dev.id)
+            if existing:
+                if dev.x is None and existing.x is not None:
+                    dev.x = existing.x
+                if dev.y is None and existing.y is not None:
+                    dev.y = existing.y
+                if not rec.get("company") and existing.company:
+                    dev.company = existing.company
             dur = round((time.perf_counter() - t0) * 1000.0, 1)
             dev.last_pull_duration_ms = dev.last_pull_duration_ms or dur
             storage.upsert_device(dev)
@@ -645,15 +680,15 @@ def _parse_interval_sec(val: str, default: int = 300) -> int:
 @app.get("/api/credentials/csv-template")
 def download_csv_template() -> PlainTextResponse:
     template = "\n".join([
-        "hostname,mgmt_ip,vendor,role,site,transport,port,username,password,enable_secret,api_token,verify_ssl,persist_credentials,poll_interval_sec",
-        "HQ-CORE-RTR-01,10.0.0.1,cisco_ios,router,HQ-DC,ssh,22,netops,CHANGE_ME,ENABLE_SECRET,,false,true,30",
-        "HQ-PA-FW-01,10.0.0.2,palo_alto,firewall,HQ-DC,rest_api,443,apiuser,,,YOUR_PAN_API_KEY,false,true,60",
-        "DC-FGT-FW-01,10.0.0.3,fortinet,firewall,HQ-DC,ssh,22,admin,CHANGE_ME,,,false,true,60",
-        "HQ-CP-FW-01,10.0.0.4,checkpoint,firewall,HQ-DC,ssh,22,admin,CHANGE_ME,,,false,true,120",
-        "HQ-F5-ADC-01,10.0.0.5,f5_bigip,load_balancer,HQ-DC,rest_api,443,admin,CHANGE_ME,,,false,true,30",
-        "DMZ-ASA-01,10.0.0.6,cisco_asa,firewall,HQ-DMZ,ssh,22,admin,CHANGE_ME,ENABLE_SECRET,,false,true,120",
-        "DC-ARUBA-SW-01,10.0.0.7,hp_aruba,switch,HQ-DC,ssh,22,admin,CHANGE_ME,,,false,true,300",
-        "BR-ECV-01,10.30.0.1,silverpeak,sdwan,Branch-West,rest_api,443,admin,,,YOUR_SP_TOKEN,false,true,60",
+        "hostname,mgmt_ip,vendor,role,company,site,transport,port,username,password,enable_secret,api_token,verify_ssl,persist_credentials,poll_interval_sec",
+        "HQ-CORE-RTR-01,10.0.0.1,cisco_ios,router,Acme Corp,HQ-DC,ssh,22,netops,CHANGE_ME,ENABLE_SECRET,,false,true,30",
+        "HQ-PA-FW-01,10.0.0.2,palo_alto,firewall,Acme Corp,HQ-DC,rest_api,443,apiuser,,,YOUR_PAN_API_KEY,false,true,60",
+        "DC-FGT-FW-01,10.0.0.3,fortinet,firewall,Acme Corp,HQ-DC,ssh,22,admin,CHANGE_ME,,,false,true,60",
+        "HQ-CP-FW-01,10.0.0.4,checkpoint,firewall,Acme Corp,HQ-DC,ssh,22,admin,CHANGE_ME,,,false,true,120",
+        "HQ-F5-ADC-01,10.0.0.5,f5_bigip,load_balancer,Acme Corp,HQ-DC,rest_api,443,admin,CHANGE_ME,,,false,true,30",
+        "DMZ-ASA-01,10.0.0.6,cisco_asa,firewall,Acme Corp,HQ-DMZ,ssh,22,admin,CHANGE_ME,ENABLE_SECRET,,false,true,120",
+        "DC-ARUBA-SW-01,10.0.0.7,hp_aruba,switch,Acme Corp,HQ-DC,ssh,22,admin,CHANGE_ME,,,false,true,300",
+        "BR-ECV-01,10.30.0.1,silverpeak,sdwan,Acme Corp,Branch-West,rest_api,443,admin,,,YOUR_SP_TOKEN,false,true,60",
     ]) + "\n"
     return PlainTextResponse(
         content=template,
@@ -733,6 +768,7 @@ async def import_credentials_csv(
             "mgmt_ip": mgmt_ip,
             "vendor": vendor.value,
             "role": role.value,
+            "company": row.get("company") or row.get("org") or row.get("customer") or "Default",
             "site": row.get("site") or "Main",
             "transport": transport,
             "port": port,

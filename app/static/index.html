@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NetFlow Atlas — Network Topology &amp; Traffic Flow Break Analyzer</title>
-  <link rel="stylesheet" href="/static/styles.css?v=12" />
+  <link rel="stylesheet" href="/static/styles.css?v=13" />
 </head>
 <body>
   <!-- Full-Screen NOC Login Gate -->
@@ -79,6 +79,9 @@
       </button>
       <button id="btnOpenOps" class="btn btn-secondary" title="Snapshots/Drift, What-If, Bulk CSV Audit, FW Audit, Traceroute Diff, HA/L2, Polling, Export & RBAC">
         🛠 Ops Suite
+      </button>
+      <button id="btnOpenAllDevices" class="btn btn-secondary" title="Dedicated dashboard showing all devices grouped by Company Name & Demo lab">
+        📋 All Devices
       </button>
       <button id="btnOpenAddDevice" class="btn btn-accent" title="Dedicated Add Device Dashboard — onboard single/CSV/offline devices or click auto-discovered neighbors">
         + Add Device
@@ -272,6 +275,40 @@
     </aside>
   </main>
 
+  <!-- Modal: Dedicated All Devices & Companies Dashboard -->
+  <div id="allDevicesModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card wide" style="width:min(1160px,97vw)">
+      <div class="modal-header">
+        <div>
+          <h2>📋 All Devices Dashboard — Companies &amp; Demo Inventory</h2>
+          <p class="muted small">View every managed, live, offline-imported, and Demo lab device in one place. Filter by Company Name, poll any node without moving it, or remove Demo devices cleanly.</p>
+        </div>
+        <button class="btn-icon" data-close="allDevicesModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="allDevKpis" class="kpi-row"></div>
+        <div class="all-dev-toolbar">
+          <div class="filter-bar" id="allDevSourceFilters" style="margin-bottom:0">
+            <button type="button" class="pill active" data-srcfilter="all">All</button>
+            <button type="button" class="pill" data-srcfilter="demo">Demo</button>
+            <button type="button" class="pill" data-srcfilter="live">Live</button>
+            <button type="button" class="pill" data-srcfilter="offline_import">Offline Import</button>
+          </div>
+          <select id="allDevCompanyFilter" style="width:auto;min-width:170px">
+            <option value="all">All Companies</option>
+          </select>
+          <input id="allDevSearch" type="text" placeholder="Search hostname, IP, vendor, site, company…" style="max-width:260px" />
+          <div style="display:flex;gap:6px;margin-left:auto;flex-wrap:wrap">
+            <button type="button" class="btn btn-accent small" id="btnAllDevAdd">+ Add Device</button>
+            <button type="button" class="btn btn-secondary small" id="btnAllDevLoadDemo">Load Demo</button>
+            <button type="button" class="btn btn-ghost small" id="btnAllDevRemoveDemo" style="border-color:rgba(239,68,68,0.45);color:#fca5a5">Remove Demo Only</button>
+          </div>
+        </div>
+        <div id="allDevTableWrap"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal: Dedicated Add Device Dashboard -->
   <div id="addDeviceModal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-card wide" style="width:min(1080px,96vw)">
@@ -334,7 +371,11 @@
                   </select>
                 </label>
                 <label><span>Port</span><input name="port" id="qaPort" type="number" value="22" /></label>
+                <label><span>Company Name</span><input name="company" id="qaCompany" value="Default" placeholder="Acme Corp" /></label>
+              </div>
+              <div class="field-row">
                 <label><span>Poll Interval (sec, min 10)</span><input name="poll_interval_sec" type="number" min="10" max="86400" value="300" /></label>
+                <div class="muted small" style="display:flex;align-items:flex-end;padding-bottom:6px">Use <code>Demo</code> for lab devices or your customer name.</div>
               </div>
               <div class="field-row">
                 <label><span>Username</span><input name="username" autocomplete="off" /></label>
@@ -431,6 +472,10 @@
               <label><span>Site</span><input name="site" value="Main" /></label>
             </div>
             <div class="field-row">
+              <label><span>Company Name</span><input name="company" value="Default" placeholder="Acme Corp" /></label>
+              <div class="muted small" style="display:flex;align-items:flex-end;padding-bottom:6px">Groups device inside All Devices dashboard</div>
+            </div>
+            <div class="field-row">
               <label><span>Username</span><input name="username" autocomplete="off" /></label>
               <label><span>Password</span><input name="password" type="password" autocomplete="new-password" /></label>
             </div>
@@ -511,8 +556,9 @@
           <label><span>Vendor</span><select name="vendor" id="importVendorSelect"></select></label>
           <label><span>Mgmt IP (opt)</span><input name="mgmt_ip" placeholder="10.1.1.1" /></label>
         </div>
-        <div class="field-row">
+        <div class="field-row three">
           <label><span>Upload File (optional .txt/.cfg/.log)</span><input type="file" id="importFile" accept=".txt,.cfg,.conf,.log,.xml,.json" /></label>
+          <label><span>Company Name</span><input name="company" value="Default" placeholder="Acme Corp" /></label>
           <label><span>Site</span><input name="site" value="Imported" /></label>
         </div>
         <label>
@@ -677,9 +723,9 @@
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="/static/app.js?v=12"></script>
-  <script src="/static/ops.js?v=12"></script>
-  <script src="/static/ops_ext.js?v=12"></script>
-  <script src="/static/auth.js?v=12"></script>
+  <script src="/static/app.js?v=13"></script>
+  <script src="/static/ops.js?v=13"></script>
+  <script src="/static/ops_ext.js?v=13"></script>
+  <script src="/static/auth.js?v=13"></script>
 </body>
 </html>

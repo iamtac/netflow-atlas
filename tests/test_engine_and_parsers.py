@@ -668,6 +668,31 @@ C       192.168.162.0/24 is directly connected, port1
         self.assertIn("discovered_nodes", topo)
         self.assertGreaterEqual(len(topo["discovered_nodes"]), 4)
 
+    def test_company_dashboard_and_position_preserved_on_repoll(self) -> None:
+        client = self._authed_client()
+        client.post("/api/topology/load-sample?replace=true")
+        topo = client.get("/api/topology").json()
+        # All sample devices are tagged as Demo
+        self.assertTrue(all(d.get("company") == "Demo" for d in topo["devices"]))
+
+        # Drag HQ-CORE-RTR to custom position (555, 444)
+        self.assertEqual(client.patch("/api/devices/hq-core-rtr/position", json={"x": 555, "y": 444}).status_code, 200)
+        # Re-importing/upserting device with no x/y MUST preserve (555, 444)!
+        imp = client.post("/api/devices/import-offline", json={
+            "hostname": "HQ-CORE-RTR", "vendor": "cisco_ios", "mgmt_ip": "10.255.0.1",
+            "company": "Acme Corp", "site": "HQ", "raw_text": "interface Gi0/0\n ip address 10.255.0.1 255.255.255.252\n",
+        })
+        self.assertEqual(imp.status_code, 200)
+        dev = client.get("/api/devices/hq-core-rtr").json()
+        self.assertEqual(dev["x"], 555)
+        self.assertEqual(dev["y"], 444)
+        self.assertEqual(dev["company"], "Acme Corp")
+
+        # Update company via PATCH /api/devices/{id}/company
+        r_comp = client.patch("/api/devices/hq-core-rtr/company", json={"company": "Globex Ltd"})
+        self.assertEqual(r_comp.status_code, 200)
+        self.assertEqual(client.get("/api/devices/hq-core-rtr").json()["company"], "Globex Ltd")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

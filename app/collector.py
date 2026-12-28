@@ -133,5 +133,6 @@ async def pull_device(cred: Dict[str, Any]) -> DeviceRecord:
         role=role,
         source_type=src_type,
     )
+    dev.company = (cred.get("company") or "Default").strip() or "Default"
     dev.last_pull_duration_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     return dev

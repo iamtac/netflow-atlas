@@ -173,6 +173,18 @@ class AppStorage:
 
     def upsert_device(self, device: DeviceRecord) -> None:
         with self._connect() as conn:
+            # Preserve dragged canvas coordinates when re-polling or re-importing an existing device
+            if device.x is None or device.y is None:
+                prev = conn.execute("SELECT payload FROM devices WHERE id = ?", (device.id,)).fetchone()
+                if prev:
+                    try:
+                        prev_data = json.loads(prev["payload"])
+                        if device.x is None and prev_data.get("x") is not None:
+                            device.x = prev_data["x"]
+                        if device.y is None and prev_data.get("y") is not None:
+                            device.y = prev_data["y"]
+                    except Exception:
+                        pass
             conn.execute(
                 """
                 INSERT INTO devices (id, hostname, vendor, role, source_type, payload, updated_at)
