@@ -948,6 +948,8 @@ input:focus, select:focus, textarea:focus {
   font-weight: 700;
   padding: 1px 6px;
   border-radius: 999px;
+  white-space: nowrap;
+  word-break: normal;
 }
 .mini-pill.allow, .mini-pill.up { background: var(--green-soft); color: #6ee7b7; }
 .mini-pill.deny, .mini-pill.drop, .mini-pill.down { background: var(--red-soft); color: #fca5a5; }
@@ -1189,6 +1191,17 @@ a.btn { text-decoration: none; }
   background: rgba(56, 189, 248, 0.14);
   color: #bae6fd;
   border: 1px solid rgba(56, 189, 248, 0.35);
+  white-space: nowrap;
+  word-break: normal;
+}
+#allDevTableWrap {
+  overflow-x: auto;
+}
+#allDevTableWrap .data-table td,
+#allDevTableWrap .data-table th {
+  white-space: nowrap;
+  word-break: normal;
+  padding: 7px 9px;
 }
 .company-chip.demo {
   background: rgba(167, 139, 250, 0.16);
