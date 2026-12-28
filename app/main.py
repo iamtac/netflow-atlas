@@ -503,6 +503,27 @@ async def pull_single_credential(cred_id: str) -> Dict[str, Any]:
         raise HTTPException(status_code=502, detail=f"{exc} (after {dur} ms)")
 
 
+@app.post("/api/devices/{device_id}/poll")
+async def poll_device_by_id(device_id: str) -> Dict[str, Any]:
+    """Poll a single topology device immediately by matching its saved credential profile."""
+    dev = storage.get_device(device_id)
+    if not dev:
+        raise HTTPException(status_code=404, detail="Device not found.")
+    match_cid = None
+    for cid, rec in vault.list_all().items():
+        if rec.get("hostname", "").lower() == dev.hostname.lower() or (
+            dev.mgmt_ip and rec.get("mgmt_ip") == dev.mgmt_ip
+        ):
+            match_cid = cid
+            break
+    if not match_cid:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No live credentials saved for '{dev.hostname}'. Add it under Devices & Pull first.",
+        )
+    return await pull_single_credential(match_cid)
+
+
 @app.post("/api/credentials/pull-all")
 async def pull_all_credentials() -> Dict[str, Any]:
     t_all = time.perf_counter()

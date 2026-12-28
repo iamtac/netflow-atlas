@@ -196,6 +196,31 @@ html, body {
 .vip-node-title { fill: #fef3c7; font-size: 9.2px; font-weight: 700; text-anchor: middle; font-family: var(--mono); }
 .vip-node-sub { fill: #94a3b8; font-size: 8px; text-anchor: middle; font-family: var(--mono); }
 .vip-count-badge { font-size: 8.5px; font-weight: 800; fill: #0f172a; text-anchor: middle; dominant-baseline: middle; }
+.poll-node-btn { cursor: pointer; }
+.poll-node-btn rect {
+  fill: rgba(15, 23, 42, 0.92);
+  stroke: rgba(56, 189, 248, 0.65);
+  stroke-width: 1.1;
+  transition: fill 0.14s, stroke 0.14s;
+}
+.poll-node-btn:hover rect {
+  fill: #0284c7;
+  stroke: #bae6fd;
+}
+.poll-node-btn text {
+  fill: #bae6fd;
+  font-size: 8.4px;
+  font-weight: 700;
+  text-anchor: middle;
+  dominant-baseline: middle;
+  pointer-events: none;
+}
+.poll-node-btn:hover text { fill: #ffffff; }
+.poll-node-btn.polling rect {
+  fill: #78350f;
+  stroke: #fbbf24;
+}
+.poll-node-btn.polling text { fill: #fef3c7; }
 .f5-mod-pill { font-size: 7.4px; font-weight: 800; text-anchor: middle; dominant-baseline: middle; letter-spacing: 0.04em; }
 .f5-badge-row { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 8px 0; }
 .mod-chip { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; border: 1px solid transparent; }

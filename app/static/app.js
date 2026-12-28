@@ -723,6 +723,32 @@ function renderTopology() {
       el("text", { x: 0, y: 2.5, fill: hasCritInc ? "#ffffff" : "#0f172a", "font-size": "8.4", "font-weight": "800", "text-anchor": "middle" }, nb).textContent = labelTxt;
     }
 
+    // Floating "↻ Poll Now" button above every device node
+    const pollBtn = el("g", {
+      class: "poll-node-btn",
+      transform: `translate(${devInc.length > 0 ? -NODE_W / 2 + 28 : 0}, ${-NODE_H / 2 - 14})`,
+    }, g);
+    el("rect", { x: -28, y: -9, width: 56, height: 17, rx: 8.5 }, pollBtn);
+    const pollTxt = el("text", { x: 0, y: 0.5 }, pollBtn);
+    pollTxt.textContent = "↻ Poll";
+    pollBtn.addEventListener("mousedown", (ev) => ev.stopPropagation());
+    pollBtn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      if (pollBtn.classList.contains("polling")) return;
+      pollBtn.classList.add("polling");
+      pollTxt.textContent = "Polling…";
+      try {
+        const res = await api(`/api/devices/${encodeURIComponent(d.id)}/poll`, { method: "POST" });
+        toast(`Polled ${d.hostname} in ${res.duration_ms ?? "?"} ms (${res.device.interfaces.length} intf, ${res.device.routes.length} routes)`, "success");
+        await loadTopology();
+        if (state.selectedDeviceId === d.id) openInspector(d.id);
+      } catch (err) {
+        toast(`Poll failed: ${err.message}`, "error");
+        pollBtn.classList.remove("polling");
+        pollTxt.textContent = "↻ Poll";
+      }
+    });
+
     // Break badge overlay on failing node
     if (trace && ((trace.break_point && trace.break_point.device_id === d.id) || (trace.return_break_point && trace.return_break_point.device_id === d.id))) {
       const stage = trace.break_point?.device_id === d.id ? trace.break_point.stage : trace.return_break_point.stage;
@@ -1297,6 +1323,23 @@ document.getElementById("btnCloseInspector").onclick = () => {
   state.selectedVipId = null;
   document.getElementById("inspectorDrawer").classList.add("hidden");
   renderTopology();
+};
+document.getElementById("btnPollInspectorDevice").onclick = async () => {
+  if (!state.selectedDeviceId) return;
+  const btn = document.getElementById("btnPollInspectorDevice");
+  btn.disabled = true;
+  btn.textContent = "Polling…";
+  try {
+    const res = await api(`/api/devices/${encodeURIComponent(state.selectedDeviceId)}/poll`, { method: "POST" });
+    toast(`Polled ${res.device.hostname} in ${res.duration_ms ?? "?"} ms (${res.device.interfaces.length} intf, ${res.device.routes.length} routes)`, "success");
+    await loadTopology();
+    openInspector(state.selectedDeviceId);
+  } catch (err) {
+    toast(`Poll failed: ${err.message}`, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "↻ Poll Now";
+  }
 };
 document.getElementById("btnDeleteDevice").onclick = async () => {
   if (!state.selectedDeviceId) return;
