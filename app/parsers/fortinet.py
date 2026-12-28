@@ -32,6 +32,7 @@ class FortinetAdapter(VendorAdapter):
         "UTM/IPS -> SNAT/IP-Pool -> Egress Forward"
     )
     ssh_commands = [
+        ("interfaces", "get system interface"),
         ("interfaces_phys", "get system interface physical"),
         ("interfaces_cfg", "show system interface"),
         ("routes", "get router info routing-table all"),
@@ -106,17 +107,17 @@ class FortinetAdapter(VendorAdapter):
             except Exception:
                 pass
 
-        # --- 1B. Parse "get system interface physical" output (==[port1] ... ip: 192.168.162.145 255.255.255.0) ---
-        for m in re.finditer(r"==\[\s*([^\]]+?)\s*\](.*?)(?===\[|\Z)", combined, re.S):
+        # --- 1B. Parse "get system interface physical" output (allows optional space: ==[port1] or == [port1]) ---
+        for m in re.finditer(r"==\s*\[\s*([^\]]+?)\s*\](.*?)(?===\s*\[|\Z)", combined, re.S):
             iname = m.group(1).strip()
             body = m.group(2)
-            # Skip group headers like == [onboard] that contain nested ==[port1]
+            # Skip group headers like == [onboard]
             if not iname or iname.lower() in ("onboard", "ha", "aggregate", "vlan", "tunnel", "loopback"):
                 continue
-            ip_m = re.search(r"\bip:\s*(\d+\.\d+\.\d+\.\d+)\s+(\d+\.\d+\.\d+\.\d+)", body)
-            status_m = re.search(r"\bstatus:\s*(up|down)", body, re.I)
-            speed_m = re.search(r"\bspeed:\s*(\S+)", body, re.I)
-            type_m = re.search(r"\btype:\s*(\S+)", body, re.I)
+            ip_m = re.search(r"\bip\s*[:=]\s*(\d+\.\d+\.\d+\.\d+)\s+(\d+\.\d+\.\d+\.\d+)", body, re.I)
+            status_m = re.search(r"\bstatus\s*[:=]\s*(up|down)", body, re.I)
+            speed_m = re.search(r"\bspeed\s*[:=]\s*(\S+)", body, re.I)
+            type_m = re.search(r"\btype\s*[:=]\s*(\S+)", body, re.I)
             ip_val, ml = None, None
             if ip_m and ip_m.group(1) != "0.0.0.0":
                 ip_val = ip_m.group(1)
@@ -173,12 +174,15 @@ class FortinetAdapter(VendorAdapter):
                     description=alias_m.group(1).strip() if alias_m else (existing.description if existing else ""),
                 )
 
-        # --- 1D. Fallback: parse "get system interface" one-line summary (name: port1  ip: 192.168.162.145 255.255.255.0  status: up) ---
-        for m in re.finditer(
-            r"name:\s*(\S+).*?ip:\s*(\d+\.\d+\.\d+\.\d+)\s+(\d+\.\d+\.\d+\.\d+)(?:.*?status:\s*(up|down))?",
-            combined,
-            re.I,
-        ):
+        # --- 1D. Parse "get system interface" summary (single-line per interface, zero cross-line bleed!) ---
+        for ln in combined.splitlines():
+            m = re.search(
+                r"name:\s*(\S+).*?ip:\s*(\d+\.\d+\.\d+\.\d+)\s+(\d+\.\d+\.\d+\.\d+)(?:.*?status:\s*(up|down))?",
+                ln,
+                re.I,
+            )
+            if not m:
+                continue
             iname, ip_s, mask_s, st_s = m.groups()
             if iname not in intf_map:
                 ip_val = None if ip_s == "0.0.0.0" else ip_s
@@ -190,6 +194,10 @@ class FortinetAdapter(VendorAdapter):
                     zone=iname,
                     oper_up=(st_s.lower() == "up") if st_s else True,
                 )
+            elif not intf_map[iname].ip and ip_s != "0.0.0.0":
+                cidr = normalize_cidr(ip_s, mask_s)
+                intf_map[iname].ip = ip_s
+                intf_map[iname].mask_len = int(cidr.split("/")[1]) if cidr else 24
 
         # --- 2. Routes from "get router info routing-table all" ---
         for m in re.finditer(
@@ -199,7 +207,7 @@ class FortinetAdapter(VendorAdapter):
         ):
             code, prefix, ad, metric, via_ip, via_if, conn_if = m.groups()
             pmap = {"C": "connected", "S": "static", "O": "ospf", "B": "bgp", "R": "rip"}
-            ifname = (via_if or conn_if or "").rstrip(",")
+            ifname = (via_if or conn_if or "").strip().rstrip(",\r")
             routes.append(
                 RouteEntry(
                     prefix=prefix,
@@ -213,6 +221,19 @@ class FortinetAdapter(VendorAdapter):
             # Also ensure interface referenced by route exists
             if ifname and ifname not in intf_map:
                 intf_map[ifname] = Interface(name=ifname, zone=ifname, oper_up=True)
+
+        # Also handle CRLF/indented FortiGate route lines missed by ^ anchor
+        if not routes:
+            for m in re.finditer(
+                r"([CSOBR])\*?\s+(?:E[12]|IA|EX|N[12]\s+)?(\d+\.\d+\.\d+\.\d+/\d+)\s+(?:\[(\d+)/(\d+)\]\s+via\s+(\d+\.\d+\.\d+\.\d+),\s*(\S+)|is directly connected,\s*(\S+))",
+                combined,
+            ):
+                code, prefix, ad, metric, via_ip, via_if, conn_if = m.groups()
+                pmap = {"C": "connected", "S": "static", "O": "ospf", "B": "bgp", "R": "rip"}
+                ifname = (via_if or conn_if or "").strip().rstrip(",\r")
+                routes.append(RouteEntry(prefix=prefix, next_hop=via_ip, interface=ifname, protocol=pmap.get(code, "static"), admin_distance=int(ad) if ad else 0, metric=int(metric) if metric else 0))
+                if ifname and ifname not in intf_map:
+                    intf_map[ifname] = Interface(name=ifname, zone=ifname, oper_up=True)
 
         # --- 3. Firewall policies ---
         pol_section = re.search(r"config firewall policy\s*\n(.*?)(?=\nend\b|\Z)", combined, re.S)
@@ -238,6 +259,9 @@ class FortinetAdapter(VendorAdapter):
                         note="NAT enabled" if nat_m else "",
                     )
                 )
+                for z in (srcif_m.group(1) if srcif_m else None, dstif_m.group(1) if dstif_m else None):
+                    if z and z.lower() not in ("any", "all") and z not in intf_map:
+                        intf_map[z] = Interface(name=z, zone=z, oper_up=True)
 
         # --- 4. VIPs (DNAT) ---
         vip_section = re.search(r"config firewall vip\s*\n(.*?)(?=\nend\b|\Z)", combined, re.S)
