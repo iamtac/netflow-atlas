@@ -1,0 +1,11 @@
+services:
+  netflow-atlas:
+    build: .
+    container_name: netflow-atlas
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - PYTHONUNBUFFERED=1

@@ -1,0 +1,19 @@
+# Local runtime data, encrypted credentials, keys & SQLite DB — NEVER commit!
+data/
+*.db
+*.enc
+.vault.key
+.session.key
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NetFlow Atlas — Network Topology &amp; Traffic Flow Break Analyzer</title>
+  <link rel="stylesheet" href="/static/styles.css?v=10" />
+</head>
+<body>
+  <!-- Full-Screen NOC Login Gate -->
+  <div id="loginOverlay" class="login-overlay">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="brand-logo login-logo" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="6" cy="14" r="3.2" />
+            <circle cx="22" cy="7" r="3.2" />
+            <circle cx="22" cy="21" r="3.2" />
+            <path d="M9 12.8L19 8.2M9 15.2L19 19.8" stroke-linecap="round" />
+          </svg>
+        </div>
+        <div>
+          <h2>NetFlow Atlas</h2>
+          <span class="subtitle">Multi-Vendor Topology &amp; Traffic Flow Analyzer</span>
+        </div>
+      </div>
+      <form id="loginForm" class="login-form">
+        <label>
+          <span>Username</span>
+          <input id="loginUser" type="text" autocomplete="username" placeholder="admin" required autofocus />
+        </label>
+        <label class="mt8">
+          <span>Password</span>
+          <div class="pw-wrap">
+            <input id="loginPass" type="password" autocomplete="current-password" placeholder="••••••••" required />
+            <button type="button" id="btnTogglePw" class="pw-eye" title="Show/hide password">👁</button>
+          </div>
+        </label>
+        <div id="loginError" class="login-error hidden"></div>
+        <button type="submit" id="btnLoginSubmit" class="btn btn-primary login-submit">Sign In to Console</button>
+      </form>
+      <div class="login-hint">
+        Default local admin: <code>admin</code> / <code>admin123</code><br/>
+        Change your password inside the user menu after signing in.
+      </div>
+    </div>
+  </div>
+
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo" aria-hidden="true">
+        <svg viewBox="0 0 28 28" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="6" cy="14" r="3.2" />
+          <circle cx="22" cy="7" r="3.2" />
+          <circle cx="22" cy="21" r="3.2" />
+          <path d="M9 12.8L19 8.2M9 15.2L19 19.8" stroke-linecap="round" />
+        </svg>
+      </div>
+      <div>
+        <h1>NetFlow Atlas</h1>
+        <span class="subtitle">Multi-Vendor Topology &amp; Packet Flow Analyzer</span>
+      </div>
+      <span id="modeBadge" class="badge badge-sample">SAMPLE LAB</span>
+    </div>
+
+    <div class="search-wrap">
+      <div class="search-box">
+        <span class="search-icon" aria-hidden="true">⌕</span>
+        <input id="globalSearchInput" type="text" placeholder="Search IP, MAC, VLAN, VIP, FQDN (GTM), APM, ASM…" autocomplete="off" />
+        <button id="btnClearSearch" class="search-clear hidden" title="Clear search">✕</button>
+      </div>
+      <div id="searchDropdown" class="search-dropdown hidden"></div>
+    </div>
+
+    <div class="topbar-actions">
+      <button id="btnOpenHealth" class="btn btn-health" title="View down nodes, BGP/OSPF/EIGRP/RIP/Static neighbors, traffic patterns, and alerts">
+        <span id="healthBadgeDot">●</span> <span id="healthBtnLabel">Health</span>
+      </button>
+      <button id="btnOpenOps" class="btn btn-secondary" title="Snapshots/Drift, What-If, Bulk CSV Audit, FW Audit, Traceroute Diff, HA/L2, Polling, Export & RBAC">
+        🛠 Ops Suite
+      </button>
+      <button id="btnOpenCreds" class="btn btn-primary" title="Manage SSH / REST API credentials and pull live devices">
+        <span class="icon">⚡</span> Devices &amp; Pull
+      </button>
+      <button id="btnOpenImport" class="btn btn-secondary" title="Paste or upload raw CLI/config outputs">
+        <span class="icon">📥</span> Import Config
+      </button>
+      <button id="btnReloadSample" class="btn btn-ghost" title="Load multi-vendor lab topology">
+        Load Sample
+      </button>
+      <button id="btnClearTrace" class="btn btn-ghost" title="Clear highlighted flow">
+        Clear Trace
+      </button>
+      <div id="userMenu" class="user-pill hidden">
+        <span id="userBadgeText">admin</span>
+        <button id="btnOpenChangePw" class="user-mini-btn" title="Change password">🔑</button>
+        <button id="btnLogout" class="user-mini-btn" title="Sign out">⎋</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="workspace">
+    <!-- Left Sidebar: Traffic Flow Tracer -->
+    <aside class="panel panel-left">
+      <section class="panel-section">
+        <h2 class="section-title">Traffic Flow Tracer</h2>
+        <form id="traceForm" class="trace-form">
+          <div class="field-row">
+            <label>
+              <span>Source IP</span>
+              <input id="srcIp" type="text" placeholder="10.30.10.25" required />
+            </label>
+            <label>
+              <span>Destination IP</span>
+              <input id="dstIp" type="text" placeholder="10.10.50.100" required />
+            </label>
+          </div>
+          <div class="field-row">
+            <label>
+              <span>FQDN / GTM Wide IP (opt)</span>
+              <input id="fqdnInput" type="text" placeholder="erp.company.com" />
+            </label>
+            <label>
+              <span>VRF (opt)</span>
+              <input id="vrfInput" type="text" placeholder="default" />
+            </label>
+          </div>
+          <div class="field-row">
+            <label>
+              <span>Protocol</span>
+              <select id="protocol">
+                <option value="tcp">TCP</option>
+                <option value="udp">UDP</option>
+                <option value="icmp">ICMP</option>
+                <option value="any">ANY</option>
+              </select>
+            </label>
+            <label>
+              <span>Dst Port</span>
+              <input id="dstPort" type="number" min="0" max="65535" value="443" required />
+            </label>
+          </div>
+          <div class="form-inline-row">
+            <label class="checkbox-label">
+              <input id="checkReturn" type="checkbox" checked />
+              <span>Verify return path &amp; asymmetry</span>
+            </label>
+            <button type="submit" id="btnTrace" class="btn btn-accent">
+              Trace Flow
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Curated Quick Scenarios -->
+      <section id="scenariosSection" class="panel-section">
+        <div class="section-header-row">
+          <h2 class="section-title">Quick Scenarios</h2>
+          <span class="muted small">1-click tests</span>
+        </div>
+        <div id="scenarioList" class="scenario-list"></div>
+      </section>
+
+      <!-- Trace Output & Break Diagnostics -->
+      <section id="traceOutput" class="panel-section trace-output">
+        <div class="empty-state">
+          <p>Enter a Source IP, Destination IP, and Port above — or pick a scenario — to trace hop-by-hop routing, PBR, NAT, VIP/LB, VPN selectors, and firewall policy rules.</p>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Center: Interactive SVG Topology Canvas -->
+    <section class="canvas-container">
+      <div class="canvas-toolbar">
+        <div class="layer-pills" role="group" aria-label="Layer filter">
+          <button class="pill active" data-layer="all">All Layers</button>
+          <button class="pill" data-layer="l3">L3 Routing</button>
+          <button class="pill" data-layer="vips">VIPs</button>
+          <button class="pill" data-layer="vpn">VPN / SD-WAN</button>
+          <button class="pill" data-layer="l2">L2 / VLANs</button>
+          <button class="pill" id="btnToggleVips" title="Show/hide floating VIP nodes on diagram">Show VIP Nodes: ON</button>
+          <button class="pill" id="btnToggleSites" title="Group devices by Site bounding boxes">Group Sites: OFF</button>
+        </div>
+        <div class="canvas-controls">
+          <span id="fetchDurationPill" class="fetch-pill" title="Duration to fetch latest topology & health details">⏱ Fetch: —</span>
+          <button id="btnZoomIn" class="btn-icon" title="Zoom in">+</button>
+          <button id="btnZoomOut" class="btn-icon" title="Zoom out">−</button>
+          <button id="btnFitView" class="btn-icon" title="Reset view">⌖</button>
+        </div>
+      </div>
+
+      <div id="canvasLegend" class="canvas-legend">
+        <span><i class="dot dot-allow"></i> Forward Allowed</span>
+        <span><i class="dot dot-nat"></i> NAT / PBR / LB</span>
+        <span><i class="dot dot-vip"></i> VIP (Up)</span>
+        <span><i class="dot dot-drop"></i> Break / Dead VIP</span>
+        <span><i class="dot dot-return"></i> Return Path</span>
+        <span class="muted">Hover/click node to highlight neighbors • Click VIP to see pool</span>
+      </div>
+
+      <svg id="topologySvg" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <pattern id="gridPattern" width="32" height="32" patternUnits="userSpaceOnUse">
+            <path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgba(148,163,184,0.06)" stroke-width="1" />
+          </pattern>
+          <marker id="arrowAllow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,1 L7,4 L0,7 Z" fill="#10b981" />
+          </marker>
+          <marker id="arrowWarn" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,1 L7,4 L0,7 Z" fill="#f59e0b" />
+          </marker>
+          <marker id="arrowDrop" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,1 L7,4 L0,7 Z" fill="#ef4444" />
+          </marker>
+          <marker id="arrowReturn" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0,1 L6,3.5 L0,6 Z" fill="#38bdf8" />
+          </marker>
+          <filter id="glowGreen" x="-40%" y="-40%" width="180%" height="180%">
+            <feGaussianBlur stdDeviation="3" result="blur" />
+            <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
+          </filter>
+          <filter id="glowRed" x="-40%" y="-40%" width="180%" height="180%">
+            <feGaussianBlur stdDeviation="4" result="blur" />
+            <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
+          </filter>
+        </defs>
+        <rect id="bgRect" width="100%" height="100%" fill="url(#gridPattern)" />
+        <g id="viewport">
+          <g id="sitesLayer"></g>
+          <g id="edgesLayer"></g>
+          <g id="flowLayer"></g>
+          <g id="nodesLayer"></g>
+        </g>
+      </svg>
+
+      <div id="hoverTooltip" class="tooltip hidden"></div>
+    </section>
+
+    <!-- Right Slide-over Device Inspector -->
+    <aside id="inspectorDrawer" class="panel panel-right hidden">
+      <div class="inspector-header">
+        <div>
+          <h2 id="inspTitle">Device</h2>
+          <div id="inspMeta" class="muted small"></div>
+        </div>
+        <div class="inspector-header-actions">
+          <button id="btnDeleteDevice" class="btn-icon danger" title="Remove device from topology">🗑</button>
+          <button id="btnCloseInspector" class="btn-icon" title="Close">✕</button>
+        </div>
+      </div>
+      <div id="inspOrderOps" class="order-ops-banner"></div>
+      <div id="inspIncidents" class="insp-incidents hidden"></div>
+      <div class="tabs" id="inspTabs">
+        <button class="tab active" data-tab="interfaces">Interfaces</button>
+        <button class="tab" data-tab="routes">Routes</button>
+        <button class="tab" data-tab="pbr">PBR</button>
+        <button class="tab" data-tab="nat">NAT</button>
+        <button class="tab" data-tab="policies">Policies</button>
+        <button class="tab" data-tab="lb">F5 / VIPs</button>
+        <button class="tab" data-tab="vpn">VPN</button>
+        <button class="tab" data-tab="l2">L2/ARP/MAC</button>
+        <button class="tab" data-tab="raw">Raw</button>
+      </div>
+      <div id="inspBody" class="inspector-body"></div>
+    </aside>
+  </main>
+
+  <!-- Modal: Device Credentials & Live Pull -->
+  <div id="credsModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <div class="modal-header">
+        <div>
+          <h2>Device Credentials &amp; Live Pull</h2>
+          <p class="muted small">Credentials are encrypted locally with Fernet (or kept session-only in memory). Supports Cisco IOS/XE/NX-OS, ASA/FTD, Palo Alto, FortiGate, Check Point, F5 BIG-IP, HP/Aruba, and Silver Peak.</p>
+        </div>
+        <button class="btn-icon" data-close="credsModal">✕</button>
+      </div>
+
+      <div class="modal-body grid-two">
+        <div class="card-form">
+          <div class="modal-mode-tabs">
+            <button type="button" class="mode-tab active" data-credmode="single">Single Device</button>
+            <button type="button" class="mode-tab" data-credmode="csv">📄 Bulk CSV Import</button>
+          </div>
+
+          <form id="credForm">
+            <div class="field-row">
+              <label><span>Hostname</span><input name="hostname" required placeholder="HQ-FW-01" /></label>
+              <label><span>Mgmt IP / Host</span><input name="mgmt_ip" required placeholder="10.0.0.1" /></label>
+            </div>
+            <div class="field-row">
+              <label>
+                <span>Vendor</span>
+                <select name="vendor" id="credVendorSelect"></select>
+              </label>
+              <label>
+                <span>Role</span>
+                <select name="role">
+                  <option value="router">Router</option>
+                  <option value="firewall">Firewall</option>
+                  <option value="switch">Switch</option>
+                  <option value="sdwan">SD-WAN</option>
+                  <option value="load_balancer">Load Balancer</option>
+                </select>
+              </label>
+            </div>
+            <div class="field-row three">
+              <label>
+                <span>Transport</span>
+                <select name="transport" id="credTransport">
+                  <option value="ssh">SSH (Netmiko)</option>
+                  <option value="rest_api">REST API</option>
+                </select>
+              </label>
+              <label><span>Port</span><input name="port" id="credPort" type="number" value="22" /></label>
+              <label><span>Site</span><input name="site" value="Main" /></label>
+            </div>
+            <div class="field-row">
+              <label><span>Username</span><input name="username" autocomplete="off" /></label>
+              <label><span>Password</span><input name="password" type="password" autocomplete="new-password" /></label>
+            </div>
+            <div class="field-row">
+              <label><span>Enable Secret (opt)</span><input name="enable_secret" type="password" autocomplete="new-password" /></label>
+              <label><span>API Token (opt)</span><input name="api_token" type="password" autocomplete="new-password" /></label>
+            </div>
+            <div class="field-row">
+              <label><span>Poll Interval (sec, min 10)</span><input name="poll_interval_sec" type="number" min="10" max="86400" value="300" /></label>
+              <div class="muted small" style="display:flex;align-items:flex-end;padding-bottom:6px">Core/FW: 30–60s • Access SW: 300s</div>
+            </div>
+            <div class="form-inline-row">
+              <label class="checkbox-label">
+                <input name="persist_credentials" type="checkbox" checked />
+                <span>Encrypt &amp; save locally (uncheck for session-only)</span>
+              </label>
+              <button type="submit" class="btn btn-primary">Save Device</button>
+            </div>
+            <div id="credVendorHint" class="hint-box"></div>
+          </form>
+
+          <form id="csvCredForm" class="hidden">
+            <div class="csv-top-row">
+              <span class="muted small">Upload or paste a CSV to onboard many devices in one go.</span>
+              <a class="btn btn-secondary small" href="/api/credentials/csv-template" download="netflow_devices_template.csv">⬇ Template CSV</a>
+            </div>
+            <label class="csv-dropzone mt8" for="csvFileInput">
+              <input id="csvFileInput" type="file" accept=".csv,.txt" />
+              <span id="csvDropLabel">Click to choose a <strong>.csv</strong> file (or paste CSV below)</span>
+            </label>
+            <label class="mt8">
+              <span>Or Paste CSV Rows</span>
+              <textarea id="csvPasteInput" rows="6" placeholder="hostname,mgmt_ip,vendor,role,site,transport,port,username,password,poll_interval_sec&#10;HQ-RTR-01,10.0.0.1,cisco_ios,router,HQ,ssh,22,netops,secret123,30&#10;HQ-F5-01,10.0.0.5,f5,load_balancer,HQ,rest_api,443,admin,secret123,60"></textarea>
+            </label>
+            <div id="csvPreviewInfo" class="small muted mt8"></div>
+            <div class="csv-options mt8">
+              <label class="checkbox-label">
+                <input id="csvPersistDefault" type="checkbox" checked />
+                <span>Encrypt &amp; save locally (default)</span>
+              </label>
+              <label class="checkbox-label">
+                <input id="csvAutoPull" type="checkbox" />
+                <span>Auto-pull live immediately after import</span>
+              </label>
+            </div>
+            <div class="form-inline-row mt8">
+              <span class="muted small">Aliases supported: <code>cisco</code>, <code>asa</code>, <code>pa</code>, <code>fgt</code>, <code>cp</code>, <code>f5</code>, <code>aruba</code>, <code>sp</code></span>
+              <button type="submit" id="btnImportCsv" class="btn btn-accent">Import All Devices</button>
+            </div>
+            <div id="csvImportResult" class="csv-result hidden"></div>
+          </form>
+        </div>
+
+        <div class="saved-creds-col">
+          <div class="section-header-row">
+            <h3>Saved Devices</h3>
+            <button id="btnPullAll" class="btn btn-accent small">⚡ Pull All Live</button>
+          </div>
+          <div id="credsList" class="creds-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Offline Config / CLI Importer -->
+  <div id="importModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2>Import Offline Config / CLI Output</h2>
+          <p class="muted small">Paste <code>show running-config</code>, <code>show ip route</code>, PAN-OS set/operational output, FortiGate config, F5 <code>tmsh list</code>, Check Point Gaia, HP/Aruba, or Silver Peak outputs.</p>
+        </div>
+        <button class="btn-icon" data-close="importModal">✕</button>
+      </div>
+      <form id="importForm" class="modal-body">
+        <div class="field-row three">
+          <label><span>Hostname</span><input name="hostname" required placeholder="EDGE-RTR-01" /></label>
+          <label><span>Vendor</span><select name="vendor" id="importVendorSelect"></select></label>
+          <label><span>Mgmt IP (opt)</span><input name="mgmt_ip" placeholder="10.1.1.1" /></label>
+        </div>
+        <div class="field-row">
+          <label><span>Upload File (optional .txt/.cfg/.log)</span><input type="file" id="importFile" accept=".txt,.cfg,.conf,.log,.xml,.json" /></label>
+          <label><span>Site</span><input name="site" value="Imported" /></label>
+        </div>
+        <label>
+          <span>Raw CLI / Config Text</span>
+          <textarea name="raw_text" id="importText" rows="12" placeholder="Paste device output here..." required></textarea>
+        </label>
+        <div class="form-inline-row">
+          <span id="importCmdHint" class="muted small"></span>
+          <button type="submit" class="btn btn-primary">Parse &amp; Add to Diagram</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Node Health, Routing Neighbors (BGP/OSPF/RIP/Static) & Traffic Patterns -->
+  <div id="healthModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <div class="modal-header">
+        <div>
+          <h2>Network Health, Routing Neighbors &amp; Traffic Patterns</h2>
+          <p class="muted small">Monitors down/unreachable nodes, BGP/OSPF/EIGRP/RIP/Static neighbor states, interface saturation/spikes, packet drops, and outage blast radius.</p>
+        </div>
+        <button class="btn-icon" data-close="healthModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="healthKpis" class="kpi-row"></div>
+        <div class="modal-mode-tabs" id="healthTabs" style="max-width:720px">
+          <button type="button" class="mode-tab active" data-htab="alerts">Active Alerts</button>
+          <button type="button" class="mode-tab" data-htab="nodes">Nodes &amp; Outage Sim</button>
+          <button type="button" class="mode-tab" data-htab="neighbors">BGP / OSPF / EIGRP / RIP / Static</button>
+          <button type="button" class="mode-tab" data-htab="traffic">Traffic Patterns</button>
+          <button type="button" class="mode-tab" data-htab="suppressed">Planned / Suppressed</button>
+        </div>
+        <div id="healthBody"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Full Operations Suite (Snapshots, What-If, Bulk Flow Audit, FW Audit, Traceroute Diff, L2/HA, Polling, Export & RBAC) -->
+  <div id="opsModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card wide" style="width:min(1120px,96vw)">
+      <div class="modal-header">
+        <div>
+          <h2>NetFlow Atlas — Operations, Audit &amp; Automation Suite</h2>
+          <p class="muted small">Snapshots &amp; Drift Diff • Pre-Change What-If • Bulk Flow Audit CSV • Firewall Rule Audit • Traceroute Diff • L2/HA/STP • Polling &amp; Webhooks • SVG/PNG/Draw.io/RCA Export • RBAC &amp; Audit Log</p>
+        </div>
+        <button class="btn-icon" data-close="opsModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="tabs" id="opsTabs" style="margin-bottom:12px;border:1px solid var(--border);border-radius:9px;">
+          <button class="tab active" data-otab="snapshots">Snapshots &amp; Drift</button>
+          <button class="tab" data-otab="whatif">What-If Sim</button>
+          <button class="tab" data-otab="bulkaudit">Bulk Flow Audit</button>
+          <button class="tab" data-otab="fwaudit">FW Rule Audit</button>
+          <button class="tab" data-otab="trdiff">Traceroute Diff</button>
+          <button class="tab" data-otab="l2ha">HA / STP / Trunk</button>
+          <button class="tab" data-otab="polling">Auto-Monitor &amp; Alerts</button>
+          <button class="tab" data-otab="events">Syslog &amp; Traps</button>
+          <button class="tab" data-otab="telemetry">NetFlow &amp; HW</button>
+          <button class="tab" data-otab="macanomalies">MAC OUI &amp; Flaps</button>
+          <button class="tab" data-otab="compliance">Backup &amp; Compliance</button>
+          <button class="tab" data-otab="remediate">Push Fix</button>
+          <button class="tab" data-otab="integrations">ITSM / NetBox / Cloud</button>
+          <button class="tab" data-otab="pcap">PCAP Analyzer</button>
+          <button class="tab" data-otab="exports">Export &amp; RBAC</button>
+        </div>
+        <div id="opsBody"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Change Password -->
+  <div id="changePwModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card" style="width:min(420px,92vw)">
+      <div class="modal-header">
+        <div>
+          <h2>Change Password</h2>
+          <p class="muted small">Update your local console password (min 6 characters).</p>
+        </div>
+        <button class="btn-icon" data-close="changePwModal">✕</button>
+      </div>
+      <form id="changePwForm" class="modal-body">
+        <label><span>Current Password</span><input id="cpOld" type="password" required /></label>
+        <label class="mt8"><span>New Password</span><input id="cpNew" type="password" minlength="6" required /></label>
+        <div class="form-inline-row mt8" style="justify-content:flex-end">
+          <button type="submit" class="btn btn-primary">Update Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Planned Maintenance / Suppress or Remark Alert -->
+  <div id="suppressModal" class="modal hidden" role="dialog" aria-modal="true" style="z-index:120">
+    <div class="modal-card" style="width:min(520px,94vw)">
+      <div class="modal-header">
+        <div>
+          <h2>Planned Activity — Manage Alert</h2>
+          <p id="supAlertMeta" class="muted small"></p>
+        </div>
+        <button class="btn-icon" data-close="suppressModal">✕</button>
+      </div>
+      <form id="suppressForm" class="modal-body">
+        <input type="hidden" id="supAlertId" />
+        <input type="hidden" id="supDeviceId" />
+        <input type="hidden" id="supHostname" />
+        <input type="hidden" id="supTitle" />
+
+        <div class="field-row">
+          <label>
+            <span>Incident / Change Number *</span>
+            <input id="supIncNum" placeholder="CHG0012345 or INC0048291" required />
+          </label>
+          <label>
+            <span>Duration / Time Frame</span>
+            <select id="supDuration">
+              <option value="30">30 minutes</option>
+              <option value="60" selected>1 hour</option>
+              <option value="120">2 hours</option>
+              <option value="240">4 hours</option>
+              <option value="480">8 hours</option>
+              <option value="1440">24 hours</option>
+              <option value="custom">Custom end time…</option>
+            </select>
+          </label>
+        </div>
+
+        <label id="supCustomTimeWrap" class="hidden mt8">
+          <span>Custom Expiry Time (UTC)</span>
+          <input id="supCustomTime" type="datetime-local" />
+        </label>
+
+        <label class="mt8">
+          <span>Reason / Planned Activity Remark *</span>
+          <textarea id="supReason" rows="3" placeholder="e.g., Scheduled BGP maintenance / fiber cutover with carrier" required></textarea>
+        </label>
+
+        <div class="sup-mode-grid mt8">
+          <label class="sup-mode-card">
+            <input type="radio" name="supMode" value="suppress" checked />
+            <div>
+              <strong>Remove / Suppress Alert</strong>
+              <span class="muted small">Hides alert, removes canvas highlight &amp; stops webhook/email until timer expires.</span>
+            </div>
+          </label>
+          <label class="sup-mode-card">
+            <input type="radio" name="supMode" value="remark" />
+            <div>
+              <strong>Continue Showing with Remark</strong>
+              <span class="muted small">Keeps alert &amp; highlight active, tagged with your INC/CHG number &amp; reason.</span>
+            </div>
+          </label>
+        </div>
+
+        <div class="form-inline-row mt8" style="justify-content:flex-end">
+          <button type="button" class="btn btn-ghost" data-close="suppressModal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Apply Maintenance Action</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="/static/app.js?v=10"></script>
+  <script src="/static/ops.js?v=10"></script>
+  <script src="/static/ops_ext.js?v=10"></script>
+  <script src="/static/auth.js?v=10"></script>
+</body>
+</html>
