@@ -1120,3 +1120,50 @@ a.btn { text-decoration: none; }
 .muted { color: var(--text-muted); }
 .small { font-size: 11px; }
 .mt8 { margin-top: 8px; }
+
+/* Auto-discovered unmanaged neighbor ghost nodes */
+.node-discovered { cursor: pointer; transition: opacity 0.16s ease; }
+.node-discovered .disc-card {
+  fill: rgba(15, 23, 42, 0.78);
+  stroke: rgba(56, 189, 248, 0.62);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+  transition: stroke 0.14s, fill 0.14s;
+}
+.node-discovered.disc-down .disc-card {
+  stroke: rgba(239, 68, 68, 0.75);
+  fill: rgba(42, 10, 13, 0.75);
+}
+.node-discovered:hover .disc-card {
+  stroke: #34d399;
+  fill: rgba(6, 78, 59, 0.42);
+  stroke-dasharray: none;
+}
+.node-discovered.dimmed { opacity: 0.16; }
+.disc-pill {
+  font-size: 7.4px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  fill: #0f172a;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+.disc-title { fill: #e0f2fe; font-size: 10.2px; font-weight: 700; text-anchor: middle; }
+.disc-sub { fill: #94a3b8; font-size: 8.2px; font-family: var(--mono); text-anchor: middle; }
+.disc-src { fill: #34d399; font-size: 7.6px; font-weight: 700; text-anchor: middle; font-family: var(--mono); }
+.edge-discovered { stroke: rgba(56, 189, 248, 0.42); stroke-width: 1.4; stroke-dasharray: 4 4; }
+.src-chip {
+  display: inline-block;
+  font-size: 9.2px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  margin: 1px 3px 1px 0;
+  white-space: nowrap;
+}
+.src-chip.lldp, .src-chip.cdp { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.38); }
+.src-chip.bgp, .src-chip.ospf, .src-chip.eigrp, .src-chip.rip { background: rgba(245, 158, 11, 0.16); color: #fcd34d; border-color: rgba(245, 158, 11, 0.38); }
+.src-chip.arp, .src-chip.mac { background: rgba(167, 139, 250, 0.16); color: #c4b5fd; border-color: rgba(167, 139, 250, 0.38); }

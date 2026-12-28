@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from app.models import (
     ApmAccessProfile,
+    ArpEntry,
     AsmWafPolicy,
     DeviceRecord,
     DeviceRole,
@@ -63,6 +64,7 @@ class F5BigIpAdapter(VendorAdapter):
         gtm_wide_ips: List[GtmWideIp] = []
         apm_profiles: List[ApmAccessProfile] = []
         asm_policies: List[AsmWafPolicy] = []
+        arp_table: List[ArpEntry] = []
         modules: List[str] = ["LTM"]
 
         # Self IPs: net self /Common/ext-self { address 10.10.10.5/24 vlan /Common/external }
@@ -153,6 +155,10 @@ class F5BigIpAdapter(VendorAdapter):
             if "ASM" not in modules:
                 modules.append("ASM")
 
+        # F5 ARP ("show net arp"): 10.7.0.1  10.7.0.1  00:1b:17:aa:bb:cc  /Common/external  ...
+        for m in re.finditer(r"^\s*\S+\s+(\d+\.\d+\.\d+\.\d+)\s+([0-9a-fA-F:]{17})\s+(?:/Common/)?(\S+)", combined, re.M):
+            arp_table.append(ArpEntry(ip=m.group(1), mac=m.group(2), interface=m.group(3)))
+
         return DeviceRecord(
             id=slugify_id(hostname),
             hostname=hostname,
@@ -165,6 +171,7 @@ class F5BigIpAdapter(VendorAdapter):
             routes=routes,
             lb_pools=pools,
             virtual_servers=vips,
+            arp_table=arp_table,
             f5_modules=modules,
             gtm_wide_ips=gtm_wide_ips,
             apm_profiles=apm_profiles,

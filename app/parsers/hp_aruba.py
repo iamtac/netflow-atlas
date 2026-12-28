@@ -110,6 +110,12 @@ class HpArubaAdapter(VendorAdapter):
         for m in re.finditer(r"^([0-9a-fA-F:.\-]{12,17})\s+(\d+)\s+\S+\s+(\S+)", combined, re.M):
             mac_table.append(MacEntry(mac=m.group(1), vlan=int(m.group(2)), interface=m.group(3)))
 
+        # LLDP neighbor-info: 1/1/48  00:11:22:33:44:55  port3  DC-FGT-01
+        for m in re.finditer(r"^(\d+/\d+/\d+|Trk\d+|lag\d+)\s+\S+\s+(\S+)\s+(\S+)", combined, re.M | re.I):
+            lif, rif, rdev = m.groups()
+            if rdev.lower() not in ("mac", "id", "name", "port"):
+                neighbors.append(NeighborEntry(local_interface=lif, remote_device=rdev, remote_interface=rif, protocol="lldp"))
+
         return DeviceRecord(
             id=slugify_id(hostname),
             hostname=hostname,

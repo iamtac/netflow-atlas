@@ -4,13 +4,16 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.models import (
+    ArpEntry,
     DeviceRecord,
     DeviceRole,
     Interface,
     NatRule,
+    NeighborEntry,
     PbrRule,
     PolicyRule,
     RouteEntry,
+    RoutingNeighbor,
     VendorType,
     VpnTunnel,
 )
@@ -37,6 +40,8 @@ class PaloAltoAdapter(VendorAdapter):
         ("vpn", "show vpn flow"),
         ("arp", "show arp all"),
         ("lldp", "show lldp neighbors all"),
+        ("bgp", "show routing protocol bgp summary"),
+        ("ospf", "show routing protocol ospf neighbor"),
     ]
     api_hint = "PAN-OS XML/REST API (X-PAN-KEY) or SSH (paloalto_panos)"
 
@@ -56,6 +61,9 @@ class PaloAltoAdapter(VendorAdapter):
         nat_rules: List[NatRule] = []
         policies: List[PolicyRule] = []
         tunnels: List[VpnTunnel] = []
+        arp_table: List[ArpEntry] = []
+        neighbors: List[NeighborEntry] = []
+        routing_neighbors: List[RoutingNeighbor] = []
 
         # Logical interfaces: ethernet1/1  16  198.51.100.2/30  default  untrust
         for m in re.finditer(
@@ -140,6 +148,30 @@ class PaloAltoAdapter(VendorAdapter):
         for m in re.finditer(r"tunnel\.(\d+)\s+(\d+\.\d+\.\d+\.\d+)\s+(up|down)", combined, re.I):
             tunnels.append(VpnTunnel(name=f"tunnel.{m.group(1)}", peer_ip=m.group(2), status=m.group(3).lower()))
 
+        # ARP table ("show arp all"): ethernet1/2  10.255.0.2  00:1b:17:aa:bb:cc  complete
+        for m in re.finditer(
+            r"^\s*(ethernet\d+/\d+(?:\.\d+)?|ae\d+(?:\.\d+)?|vlan\.\d+)\s+(\d+\.\d+\.\d+\.\d+)\s+([0-9a-fA-F:]{17})",
+            combined,
+            re.M | re.I,
+        ):
+            arp_table.append(ArpEntry(interface=m.group(1), ip=m.group(2), mac=m.group(3)))
+
+        # LLDP neighbors ("show lldp neighbors all"): ethernet1/1  <chassis>  <port>  <system-name>
+        for m in re.finditer(
+            r"^\s*(ethernet\d+/\d+|ae\d+)\s+\S+\s+(\S+)\s+(\S+)",
+            raw_outputs.get("lldp", ""),
+            re.M | re.I,
+        ):
+            lif, rport, rsys = m.groups()
+            if rsys.lower() not in ("system", "name", "port", "chassis", "mac"):
+                neighbors.append(NeighborEntry(local_interface=lif, remote_device=rsys, remote_interface=rport, protocol="lldp"))
+
+        # BGP summary neighbors
+        for m in re.finditer(r"peer\s+\S+:\s+.*?peer-address:\s*(\d+\.\d+\.\d+\.\d+).*?remote-as:\s*(\d+).*?status:\s*(\w+)", combined, re.I | re.S):
+            pip, ras, st = m.groups()
+            is_up = st.lower() in ("established", "up")
+            routing_neighbors.append(RoutingNeighbor(protocol="bgp", peer_ip=pip, remote_as=int(ras), state=st, is_up=is_up))
+
         return DeviceRecord(
             id=slugify_id(hostname),
             hostname=hostname,
@@ -154,6 +186,9 @@ class PaloAltoAdapter(VendorAdapter):
             nat_rules=nat_rules,
             policies=policies,
             vpn_tunnels=tunnels,
+            arp_table=arp_table,
+            neighbors=neighbors,
+            routing_neighbors=routing_neighbors,
             default_policy_action=self.default_policy_action,
             raw_outputs=raw_outputs,
         )

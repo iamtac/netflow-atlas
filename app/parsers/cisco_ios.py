@@ -46,6 +46,7 @@ class CiscoIosAdapter(VendorAdapter):
         ("acls", "show access-lists"),
         ("nat", "show ip nat translations"),
         ("arp", "show ip arp"),
+        ("mac", "show mac address-table"),
         ("bgp", "show ip bgp summary"),
         ("ospf", "show ip ospf neighbor"),
         ("eigrp", "show ip eigrp neighbors"),
@@ -242,6 +243,18 @@ class CiscoIosAdapter(VendorAdapter):
             neighbors.append(
                 NeighborEntry(local_interface=m.group(2), remote_device=m.group(1), remote_interface=m.group(3), protocol="cdp")
             )
+        # Parse LLDP detail blocks
+        for blk in re.split(r"(?m)^Local Intf:\s*", combined)[1:]:
+            lines = blk.splitlines()
+            if not lines:
+                continue
+            lif = lines[0].strip()
+            sys_m = re.search(r"System Name:\s*(\S+)", blk)
+            pid_m = re.search(r"Port id:\s*(\S+)", blk)
+            if sys_m:
+                neighbors.append(
+                    NeighborEntry(local_interface=lif, remote_device=sys_m.group(1), remote_interface=pid_m.group(1) if pid_m else "", protocol="lldp")
+                )
 
         # Parse VLAN brief
         for m in re.finditer(r"^(\d+)\s+(\S+)\s+(active|suspend)", combined, re.M):

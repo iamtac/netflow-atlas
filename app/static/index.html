@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NetFlow Atlas — Network Topology &amp; Traffic Flow Break Analyzer</title>
-  <link rel="stylesheet" href="/static/styles.css?v=11" />
+  <link rel="stylesheet" href="/static/styles.css?v=12" />
 </head>
 <body>
   <!-- Full-Screen NOC Login Gate -->
@@ -79,6 +79,9 @@
       </button>
       <button id="btnOpenOps" class="btn btn-secondary" title="Snapshots/Drift, What-If, Bulk CSV Audit, FW Audit, Traceroute Diff, HA/L2, Polling, Export & RBAC">
         🛠 Ops Suite
+      </button>
+      <button id="btnOpenAddDevice" class="btn btn-accent" title="Dedicated Add Device Dashboard — onboard single/CSV/offline devices or click auto-discovered neighbors">
+        + Add Device
       </button>
       <button id="btnOpenCreds" class="btn btn-primary" title="Manage SSH / REST API credentials and pull live devices">
         <span class="icon">⚡</span> Devices &amp; Pull
@@ -181,6 +184,7 @@
           <button class="pill" data-layer="vpn">VPN / SD-WAN</button>
           <button class="pill" data-layer="l2">L2 / VLANs</button>
           <button class="pill" id="btnToggleVips" title="Show/hide floating VIP nodes on diagram">Show VIP Nodes: ON</button>
+          <button class="pill active" id="btnToggleDiscovered" title="Show/hide auto-discovered unmanaged neighbors (LLDP/CDP, Routes, ARP, MAC)">Auto-Discover: ON</button>
           <button class="pill" id="btnToggleSites" title="Group devices by Site bounding boxes">Group Sites: OFF</button>
         </div>
         <div class="canvas-controls">
@@ -267,6 +271,114 @@
       <div id="inspBody" class="inspector-body"></div>
     </aside>
   </main>
+
+  <!-- Modal: Dedicated Add Device Dashboard -->
+  <div id="addDeviceModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card wide" style="width:min(1080px,96vw)">
+      <div class="modal-header">
+        <div>
+          <h2>➕ Add Device Dashboard</h2>
+          <p class="muted small">Onboard managed devices or 1-click add auto-discovered next-hop neighbors learned from LLDP/CDP, Routes, BGP/OSPF/EIGRP/RIP, ARP &amp; MAC tables.</p>
+        </div>
+        <button class="btn-icon" data-close="addDeviceModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="addDashKpis" class="kpi-row"></div>
+        <div class="modal-mode-tabs" id="addDashTabs" style="max-width:680px">
+          <button type="button" class="mode-tab active" data-adtab="discovered">🔍 Discovered Neighbors</button>
+          <button type="button" class="mode-tab" data-adtab="quick">⚡ Quick Add &amp; Poll</button>
+          <button type="button" class="mode-tab" data-adtab="methods">📄 Bulk CSV / Offline</button>
+        </div>
+
+        <!-- Tab 1: Auto-Discovered Unmanaged Neighbors -->
+        <div id="addDashDiscovered">
+          <div class="section-header-row" style="margin-bottom:8px">
+            <input id="discFilterInput" type="text" placeholder="Filter discovered by IP, hostname, MAC, vendor, LLDP/BGP/ROUTE/ARP…" style="max-width:440px" />
+            <span id="discCountLabel" class="muted small"></span>
+          </div>
+          <div id="discTableWrap"></div>
+        </div>
+
+        <!-- Tab 2: Quick Add Live Device Form (Save & Poll Now) -->
+        <div id="addDashQuick" class="hidden">
+          <div class="card-form" style="max-width:740px">
+            <div id="quickAddBanner" class="hint-box hidden" style="margin-top:0;margin-bottom:10px"></div>
+            <form id="quickAddForm">
+              <div class="field-row">
+                <label><span>Hostname *</span><input name="hostname" id="qaHostname" required placeholder="EDGE-SW-02" /></label>
+                <label><span>Mgmt IP / Host *</span><input name="mgmt_ip" id="qaMgmtIp" required placeholder="192.168.162.1" /></label>
+              </div>
+              <div class="field-row three">
+                <label>
+                  <span>Vendor</span>
+                  <select name="vendor" id="qaVendorSelect"></select>
+                </label>
+                <label>
+                  <span>Role</span>
+                  <select name="role" id="qaRoleSelect">
+                    <option value="router">Router</option>
+                    <option value="firewall">Firewall</option>
+                    <option value="switch">Switch</option>
+                    <option value="sdwan">SD-WAN</option>
+                    <option value="load_balancer">Load Balancer</option>
+                  </select>
+                </label>
+                <label><span>Site</span><input name="site" id="qaSite" value="Main" /></label>
+              </div>
+              <div class="field-row three">
+                <label>
+                  <span>Transport</span>
+                  <select name="transport" id="qaTransport">
+                    <option value="ssh">SSH (Netmiko)</option>
+                    <option value="rest_api">REST API</option>
+                  </select>
+                </label>
+                <label><span>Port</span><input name="port" id="qaPort" type="number" value="22" /></label>
+                <label><span>Poll Interval (sec, min 10)</span><input name="poll_interval_sec" type="number" min="10" max="86400" value="300" /></label>
+              </div>
+              <div class="field-row">
+                <label><span>Username</span><input name="username" autocomplete="off" /></label>
+                <label><span>Password</span><input name="password" type="password" autocomplete="new-password" /></label>
+              </div>
+              <div class="field-row">
+                <label><span>Enable Secret (opt)</span><input name="enable_secret" type="password" autocomplete="new-password" /></label>
+                <label><span>API Token (opt)</span><input name="api_token" type="password" autocomplete="new-password" /></label>
+              </div>
+              <div class="form-inline-row">
+                <label class="checkbox-label">
+                  <input name="persist_credentials" type="checkbox" checked />
+                  <span>Encrypt &amp; save locally (Fernet)</span>
+                </label>
+                <div style="display:flex;gap:8px">
+                  <button type="submit" data-qa-mode="save" class="btn btn-secondary">Save Device</button>
+                  <button type="submit" data-qa-mode="poll" class="btn btn-accent">⚡ Save &amp; Poll Now</button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <!-- Tab 3: Other Onboarding Methods -->
+        <div id="addDashMethods" class="hidden">
+          <div class="ops-grid">
+            <div class="ops-card">
+              <h4>📄 Bulk CSV Upload</h4>
+              <p class="muted small">Onboard dozens or hundreds of devices in one upload with per-device poll intervals and optional auto-pull.</p>
+              <div style="display:flex;gap:8px;margin-top:10px">
+                <button type="button" class="btn btn-primary small" id="btnDashLaunchCsv">Open Bulk CSV Importer</button>
+                <a class="btn btn-secondary small" href="/api/credentials/csv-template" download="netflow_devices_template.csv">⬇ Download Template</a>
+              </div>
+            </div>
+            <div class="ops-card">
+              <h4>📥 Offline CLI / Config Import</h4>
+              <p class="muted small">No live SSH/API reachability? Paste <code>show running-config</code>, FortiGate/PAN-OS/F5/Aruba outputs directly to draw the diagram &amp; discover neighbors.</p>
+              <button type="button" class="btn btn-secondary small" id="btnDashLaunchOffline" style="margin-top:10px">Open Offline Config Importer</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- Modal: Device Credentials & Live Pull -->
   <div id="credsModal" class="modal hidden" role="dialog" aria-modal="true">
@@ -565,9 +677,9 @@
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="/static/app.js?v=11"></script>
-  <script src="/static/ops.js?v=11"></script>
-  <script src="/static/ops_ext.js?v=11"></script>
-  <script src="/static/auth.js?v=11"></script>
+  <script src="/static/app.js?v=12"></script>
+  <script src="/static/ops.js?v=12"></script>
+  <script src="/static/ops_ext.js?v=12"></script>
+  <script src="/static/auth.js?v=12"></script>
 </body>
 </html>

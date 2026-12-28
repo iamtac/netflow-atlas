@@ -1,10 +1,11 @@
 /* NetFlow Atlas — Zero-build Interactive Topology & Packet Flow Analyzer UI */
 
 const state = {
-  topology: { devices: [], edges: [], vips: [], scenarios: [], mode: "sample" },
+  topology: { devices: [], edges: [], discovered_nodes: [], vips: [], scenarios: [], mode: "sample" },
   vendors: [],
   layer: "all",
   showVipNodes: true,
+  showDiscovered: true,
   groupBySite: false,
   selectedDeviceId: null,
   selectedVipId: null,
@@ -17,6 +18,8 @@ const state = {
   healthReport: null,
   healthTab: "alerts",
   nbrFilter: "all",
+  addDashTab: "discovered",
+  quickAddSubmitMode: "poll",
   view: { x: 0, y: 0, scale: 1 },
   draggingNode: null,
   panning: null,
@@ -183,6 +186,7 @@ function getConnectedHighlightSet() {
   if (focusDev) {
     devs.add(focusDev);
     for (const e of state.topology.edges) {
+      if (e.details && e.details.discovered) continue;
       if (e.source === focusDev || e.target === focusDev) {
         edges.add(e.id);
         devs.add(e.source);
@@ -232,6 +236,54 @@ function computeVipPositions(devMap) {
   return positions;
 }
 
+// Compute fanned positions for auto-discovered unmanaged ghost nodes around their parent device
+function computeDiscoveredPositions(devMap) {
+  const discNodes = state.topology.discovered_nodes || [];
+  const byParent = new Map();
+  for (const dn of discNodes) {
+    const edge = (state.topology.edges || []).find((e) => e.details && e.details.discovered && e.target === dn.id);
+    if (!edge || !devMap.has(edge.source)) continue;
+    if (!byParent.has(edge.source)) byParent.set(edge.source, []);
+    byParent.get(edge.source).push(dn);
+  }
+  const positions = new Map();
+  const occupied = [];
+  for (const d of devMap.values()) occupied.push({ x: d.x, y: d.y });
+
+  for (const [parentId, list] of byParent.entries()) {
+    const parent = devMap.get(parentId);
+    // Aim outward away from topology centroid
+    let sumX = 0, sumY = 0, cnt = 0;
+    for (const d of devMap.values()) {
+      if (d.id !== parentId) { sumX += d.x; sumY += d.y; cnt++; }
+    }
+    const baseAngle = cnt > 0
+      ? Math.atan2(parent.y - sumY / cnt, parent.x - sumX / cnt)
+      : -Math.PI / 2;
+
+    list.forEach((dn, idx) => {
+      const ring = Math.floor(idx / 6);
+      const slot = idx % 6;
+      const inRing = Math.min(6, list.length - ring * 6);
+      const spread = Math.min(Math.PI * 1.45, Math.max(0.7, (inRing - 1) * 0.44));
+      const angle = baseAngle + (inRing > 1 ? (slot - (inRing - 1) / 2) * (spread / (inRing - 1)) : 0);
+      const radius = 152 + ring * 92;
+      let px = Math.round(parent.x + Math.cos(angle) * radius);
+      let py = Math.round(parent.y + Math.sin(angle) * radius);
+      // Light nudge if overlapping another node
+      for (let tries = 0; tries < 8; tries++) {
+        const hit = occupied.some((o) => Math.abs(o.x - px) < 126 && Math.abs(o.y - py) < 62);
+        if (!hit) break;
+        py += (tries % 2 === 0 ? 1 : -1) * (36 + tries * 14);
+        px += (tries % 2 === 0 ? 18 : -18);
+      }
+      occupied.push({ x: px, y: py });
+      positions.set(dn.id, { x: px, y: py });
+    });
+  }
+  return positions;
+}
+
 // ---------- Data Loading ----------
 async function init() {
   try {
@@ -248,6 +300,7 @@ async function loadTopology() {
   const t0 = performance.now();
   state.topology = await api("/api/topology");
   if (!state.topology.vips) state.topology.vips = [];
+  if (!state.topology.discovered_nodes) state.topology.discovered_nodes = [];
   assignMissingCoordinates();
   const badge = document.getElementById("modeBadge");
   badge.className = `badge badge-${state.topology.mode === "live" ? "live" : state.topology.mode === "mixed" ? "mixed" : "sample"}`;
@@ -291,9 +344,9 @@ function assignMissingCoordinates() {
 }
 
 function populateVendorSelects() {
-  for (const id of ["credVendorSelect", "importVendorSelect"]) {
+  for (const id of ["credVendorSelect", "importVendorSelect", "qaVendorSelect"]) {
     const sel = document.getElementById(id);
-    sel.innerHTML = state.vendors.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join("");
+    if (sel) sel.innerHTML = state.vendors.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join("");
   }
   updateVendorHints();
 }
@@ -520,6 +573,7 @@ function renderTopology() {
 
   const devMap = new Map(state.topology.devices.map((d) => [d.id, d]));
   const vipPositions = computeVipPositions(devMap);
+  const discPositions = state.showDiscovered ? computeDiscoveredPositions(devMap) : new Map();
   const hl = getConnectedHighlightSet();
   const trace = state.traceResult;
 
@@ -535,17 +589,19 @@ function renderTopology() {
     }
   }
 
-  // Group parallel edges between same pair
+  // Group parallel edges between same pair (managed edges only)
+  const managedEdges = state.topology.edges.filter((e) => !(e.details && e.details.discovered));
+  const discEdges = state.showDiscovered ? state.topology.edges.filter((e) => e.details && e.details.discovered) : [];
   const pairCounts = new Map();
   const pairIdx = new Map();
-  for (const e of state.topology.edges) {
+  for (const e of managedEdges) {
     const key = [e.source, e.target].sort().join("|");
     pairCounts.set(key, (pairCounts.get(key) || 0) + 1);
   }
 
   // Draw base edges
   const edgeGeometry = new Map();
-  for (const e of state.topology.edges) {
+  for (const e of managedEdges) {
     const s = devMap.get(e.source);
     const t = devMap.get(e.target);
     if (!s || !t) continue;
@@ -620,6 +676,27 @@ function renderTopology() {
           d: `M${pos.x},${pos.y} Q${mx},${my} ${bDev.x},${bDev.y}`,
           class: `edge-line edge-vip-backend ${v.health === "down" ? "down" : ""} ${vipDim ? "edge-dimmed" : ""} ${isVipHl ? "hl" : ""}`,
         }, edgesLayer);
+      }
+    }
+  }
+
+  // Draw dashed edges to auto-discovered unmanaged neighbors
+  if (state.showDiscovered && discEdges.length) {
+    for (const e of discEdges) {
+      const s = devMap.get(e.source);
+      const tPos = discPositions.get(e.target);
+      if (!s || !tPos) continue;
+      const dimmed = hl.active && !hl.devs.has(e.source);
+      el("line", {
+        x1: s.x, y1: s.y, x2: tPos.x, y2: tPos.y,
+        class: `edge-line edge-discovered ${dimmed ? "edge-dimmed" : ""}`,
+      }, edgesLayer);
+      if (!dimmed && e.label) {
+        const lx = (s.x + tPos.x) / 2;
+        const ly = (s.y + tPos.y) / 2;
+        const bw = Math.max(40, e.label.length * 4.8 + 8);
+        el("rect", { x: lx - bw / 2, y: ly - 7, width: bw, height: 13, rx: 3, class: "edge-label-bg" }, edgesLayer);
+        el("text", { x: lx, y: ly, class: "edge-label", "font-size": "8" }, edgesLayer).textContent = e.label.slice(0, 22);
       }
     }
   }
@@ -814,6 +891,49 @@ function renderTopology() {
       });
     }
   }
+
+  // Draw Auto-Discovered Unmanaged Ghost Nodes
+  if (state.showDiscovered) {
+    const DW = 128, DH = 62;
+    for (const dn of state.topology.discovered_nodes || []) {
+      const pos = discPositions.get(dn.id);
+      if (!pos) continue;
+      const dg = el("g", {
+        class: `node-discovered ${dn.status === "down" ? "disc-down" : ""}`,
+        transform: `translate(${pos.x}, ${pos.y})`,
+        "data-disc": dn.id,
+      }, nodesLayer);
+      el("rect", { x: -DW / 2, y: -DH / 2, width: DW, height: DH, rx: 9, class: "disc-card" }, dg);
+      // Small "DISCOVERED" badge pill on top border
+      const pillFill = dn.status === "down" ? "#ef4444" : "#38bdf8";
+      el("rect", { x: -34, y: -DH / 2 - 7, width: 68, height: 13, rx: 6.5, fill: pillFill }, dg);
+      el("text", { x: 0, y: -DH / 2, class: "disc-pill" }, dg).textContent = dn.status === "down" ? "PEER DOWN" : "DISCOVERED";
+
+      drawDeviceSymbol(dg, dn.role_hint === "router" || dn.role_hint === "switch" ? dn.role_hint : "server", -40, -2);
+      el("text", { x: 10, y: -9, class: "disc-title" }, dg).textContent = String(dn.hostname || "").slice(0, 14);
+      const srcLabel = (dn.sources || []).slice(0, 2).join(" • ");
+      el("text", { x: 10, y: 4, class: "disc-src" }, dg).textContent = srcLabel.slice(0, 18);
+      el("text", { x: 10, y: 17, class: "disc-sub" }, dg).textContent = (dn.ip || dn.mac || dn.vendor_hint || "").slice(0, 17);
+
+      dg.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        openAddDeviceDashboard("quick", dn);
+      });
+      dg.addEventListener("mouseenter", (ev) => {
+        const tt = document.getElementById("hoverTooltip");
+        tt.innerHTML = `
+          <strong>${esc(dn.hostname)}</strong> <span style="color:#38bdf8">(AUTO-DISCOVERED)</span><br/>
+          ${dn.ip ? `IP: <code>${esc(dn.ip)}</code><br/>` : ""}${dn.mac ? `MAC: <code>${esc(dn.mac)}</code><br/>` : ""}${dn.vlan != null ? `VLAN: ${esc(dn.vlan)}<br/>` : ""}Vendor/OUI: ${esc(dn.vendor_hint || "Unknown")}<br/>
+          <strong>Learned via:</strong><br/>${(dn.discovered_from || []).map((f) => `• ${esc(f)}`).join("<br/>")}<br/>
+          <span style="color:#34d399;font-weight:700">Click to + Onboard this device →</span>
+        `;
+        tt.classList.remove("hidden");
+        moveTooltip(ev);
+      });
+      dg.addEventListener("mousemove", (ev) => moveTooltip(ev));
+      dg.addEventListener("mouseleave", hideTooltip);
+    }
+  }
 }
 
 // Fast hover highlight update without rebuilding SVG DOM (avoids losing mouseenter state!)
@@ -835,6 +955,9 @@ function updateHighlightClassesOnly() {
       if (hl.vips.has(vid)) g.classList.add("hl");
       else g.classList.add("dimmed");
     }
+  });
+  document.querySelectorAll("#nodesLayer .node-discovered").forEach((g) => {
+    g.classList.toggle("dimmed", hl.active);
   });
 }
 
@@ -1298,8 +1421,96 @@ async function refreshCredsList() {
   });
 }
 
+// ---------- Dedicated Add Device Dashboard ----------
+function openAddDeviceDashboard(tab = "discovered", prefillDisc = null) {
+  document.getElementById("addDeviceModal").classList.remove("hidden");
+  state.addDashTab = tab;
+  if (prefillDisc) {
+    document.getElementById("qaHostname").value = (prefillDisc.hostname || "").replace(/^(GW|Peer|MAC)\s+/i, "").replace(/[^a-zA-Z0-9._-]/g, "-");
+    document.getElementById("qaMgmtIp").value = prefillDisc.ip || "";
+    const roleMap = { router: "router", switch: "switch", firewall: "firewall", server: "switch" };
+    document.getElementById("qaRoleSelect").value = roleMap[prefillDisc.role_hint] || "router";
+    const banner = document.getElementById("quickAddBanner");
+    banner.innerHTML = `Pre-filled from auto-discovered neighbor <strong>${esc(prefillDisc.hostname)}</strong> (${esc((prefillDisc.sources || []).join(", "))})${prefillDisc.mac ? ` • MAC ${esc(prefillDisc.mac)}` : ""}${prefillDisc.vendor_hint ? ` • ${esc(prefillDisc.vendor_hint)}` : ""}. Add credentials &amp; click <strong>Save &amp; Poll Now</strong>!`;
+    banner.classList.remove("hidden");
+  } else if (tab === "quick") {
+    document.getElementById("quickAddBanner").classList.add("hidden");
+  }
+  syncAddDashTabs();
+  renderAddDashKpis();
+  renderDiscoveredTable();
+}
+
+function syncAddDashTabs() {
+  document.querySelectorAll("#addDashTabs .mode-tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.adtab === state.addDashTab);
+  });
+  document.getElementById("addDashDiscovered").classList.toggle("hidden", state.addDashTab !== "discovered");
+  document.getElementById("addDashQuick").classList.toggle("hidden", state.addDashTab !== "quick");
+  document.getElementById("addDashMethods").classList.toggle("hidden", state.addDashTab !== "methods");
+}
+
+function renderAddDashKpis() {
+  const managed = (state.topology.devices || []).length;
+  const disc = state.topology.discovered_nodes || [];
+  const withIp = disc.filter((d) => !!d.ip).length;
+  const l2Only = disc.length - withIp;
+  document.getElementById("addDashKpis").innerHTML = `
+    <div class="kpi-card ok"><div class="kpi-label">Managed Devices</div><div class="kpi-val">${managed}</div></div>
+    <div class="kpi-card"><div class="kpi-label">Auto-Discovered Neighbors</div><div class="kpi-val">${disc.length}</div></div>
+    <div class="kpi-card warn"><div class="kpi-label">With IP (Ready to Poll)</div><div class="kpi-val">${withIp}</div></div>
+    <div class="kpi-card"><div class="kpi-label">L2 / MAC Only</div><div class="kpi-val">${l2Only}</div></div>
+  `;
+}
+
+function srcChipClass(src) {
+  const s = (src || "").toLowerCase();
+  if (s.includes("lldp")) return "lldp";
+  if (s.includes("cdp")) return "cdp";
+  if (s.includes("bgp")) return "bgp";
+  if (s.includes("ospf")) return "ospf";
+  if (s.includes("eigrp")) return "eigrp";
+  if (s.includes("rip")) return "rip";
+  if (s.includes("arp")) return "arp";
+  if (s.includes("mac")) return "mac";
+  return "";
+}
+
+function renderDiscoveredTable() {
+  const wrap = document.getElementById("discTableWrap");
+  const q = (document.getElementById("discFilterInput")?.value || "").trim().toLowerCase();
+  const all = state.topology.discovered_nodes || [];
+  const list = all.filter((d) => {
+    if (!q) return true;
+    const blob = `${d.hostname} ${d.ip} ${d.mac} ${d.vendor_hint} ${(d.sources || []).join(" ")} ${(d.discovered_from || []).join(" ")}`.toLowerCase();
+    return blob.includes(q);
+  });
+  const lbl = document.getElementById("discCountLabel");
+  if (lbl) lbl.textContent = `Showing ${list.length} of ${all.length} unmanaged neighbors`;
+  if (!list.length) {
+    wrap.innerHTML = `<div class="empty-state">${all.length ? "No discovered neighbors match your filter." : "No unmanaged neighbors discovered yet. Poll or import a device with routes, ARP, MAC, or LLDP/CDP tables to auto-learn connected devices."}</div>`;
+    return;
+  }
+  wrap.innerHTML = `<table class="data-table"><thead><tr><th>Neighbor</th><th>IP / MAC</th><th>OUI / Hint</th><th>Learned Via</th><th>Connected To</th><th>Action</th></tr></thead><tbody>${
+    list.map((d, idx) => `
+      <tr>
+        <td><strong>${esc(d.hostname)}</strong>${d.status === "down" ? ' <span class="mini-pill down">DOWN</span>' : ""}</td>
+        <td>${d.ip ? `<strong>${esc(d.ip)}</strong>` : "—"}${d.mac ? `<br/><span class="muted">${esc(d.mac)}</span>` : ""}${d.vlan != null ? `<br/><span class="muted">VLAN ${esc(d.vlan)}</span>` : ""}</td>
+        <td class="muted">${esc(d.vendor_hint || "—")}</td>
+        <td>${(d.sources || []).map((s) => `<span class="src-chip ${srcChipClass(s)}">${esc(s)}</span>`).join("")}</td>
+        <td class="muted">${(d.discovered_from || []).map((f) => esc(f)).join("<br/>")}</td>
+        <td><button type="button" class="btn btn-accent small" data-onboard-idx="${idx}">+ Onboard</button></td>
+      </tr>
+    `).join("")
+  }</tbody></table>`;
+  wrap.querySelectorAll("[data-onboard-idx]").forEach((btn) => {
+    btn.onclick = () => openAddDeviceDashboard("quick", list[parseInt(btn.dataset.onboardIdx, 10)]);
+  });
+}
+
 // ---------- Event Listeners ----------
 document.getElementById("traceForm").addEventListener("submit", runTrace);
+document.getElementById("btnOpenAddDevice").onclick = () => openAddDeviceDashboard("discovered");
 document.getElementById("btnOpenHealth").onclick = openHealthModal;
 document.getElementById("btnOpenCreds").onclick = openCredsModal;
 document.getElementById("btnOpenImport").onclick = () => document.getElementById("importModal").classList.remove("hidden");
@@ -1308,6 +1519,63 @@ document.getElementById("importVendorSelect").onchange = updateVendorHints;
 document.getElementById("credTransport").onchange = (e) => {
   document.getElementById("credPort").value = e.target.value === "rest_api" ? "443" : "22";
 };
+document.getElementById("qaTransport").onchange = (e) => {
+  document.getElementById("qaPort").value = e.target.value === "rest_api" ? "443" : "22";
+};
+document.getElementById("discFilterInput").addEventListener("input", renderDiscoveredTable);
+document.querySelectorAll("#addDashTabs .mode-tab").forEach((b) => {
+  b.onclick = () => { state.addDashTab = b.dataset.adtab; syncAddDashTabs(); };
+});
+document.getElementById("btnDashLaunchCsv").onclick = () => {
+  document.getElementById("addDeviceModal").classList.add("hidden");
+  openCredsModal();
+  document.querySelector('.mode-tab[data-credmode="csv"]')?.click();
+};
+document.getElementById("btnDashLaunchOffline").onclick = () => {
+  document.getElementById("addDeviceModal").classList.add("hidden");
+  document.getElementById("importModal").classList.remove("hidden");
+};
+document.querySelectorAll("#quickAddForm button[data-qa-mode]").forEach((b) => {
+  b.addEventListener("click", () => { state.quickAddSubmitMode = b.dataset.qaMode; });
+});
+document.getElementById("quickAddForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const payload = {
+    hostname: fd.get("hostname"),
+    mgmt_ip: fd.get("mgmt_ip"),
+    vendor: fd.get("vendor"),
+    role: fd.get("role"),
+    site: fd.get("site") || "Main",
+    transport: fd.get("transport"),
+    port: parseInt(fd.get("port") || "22", 10),
+    username: fd.get("username") || "",
+    password: fd.get("password") || "",
+    enable_secret: fd.get("enable_secret") || "",
+    api_token: fd.get("api_token") || "",
+    poll_interval_sec: Math.max(10, parseInt(fd.get("poll_interval_sec") || "300", 10)),
+    persist_credentials: e.target.querySelector("[name=persist_credentials]").checked,
+  };
+  try {
+    const saved = await api("/api/credentials", { method: "POST", body: JSON.stringify(payload) });
+    if (state.quickAddSubmitMode === "poll") {
+      toast(`Saved ${saved.hostname} — polling live now...`, "info");
+      const polled = await api(`/api/credentials/${saved.id}/pull`, { method: "POST" });
+      toast(`Onboarded & pulled ${saved.hostname} in ${polled.duration_ms ?? "?"} ms (${polled.device.interfaces.length} intf, ${polled.device.routes.length} routes)!`, "success");
+    } else {
+      toast(`Saved ${saved.hostname} securely`, "success");
+    }
+    e.target.reset();
+    document.getElementById("qaPort").value = "22";
+    document.getElementById("quickAddBanner").classList.add("hidden");
+    await loadTopology();
+    renderAddDashKpis();
+    renderDiscoveredTable();
+    fitView();
+  } catch (err) {
+    toast(`Failed: ${err.message}`, "error");
+  }
+});
 
 document.querySelectorAll("[data-close]").forEach((b) => {
   b.onclick = () => document.getElementById(b.dataset.close).classList.add("hidden");
@@ -1371,6 +1639,13 @@ document.querySelectorAll(".layer-pills .pill[data-layer]").forEach((p) => {
 document.getElementById("btnToggleVips").onclick = (e) => {
   state.showVipNodes = !state.showVipNodes;
   e.target.textContent = `Show VIP Nodes: ${state.showVipNodes ? "ON" : "OFF"}`;
+  renderTopology();
+};
+
+document.getElementById("btnToggleDiscovered").onclick = (e) => {
+  state.showDiscovered = !state.showDiscovered;
+  e.target.classList.toggle("active", state.showDiscovered);
+  e.target.textContent = `Auto-Discover: ${state.showDiscovered ? "ON" : "OFF"}`;
   renderTopology();
 };
 

@@ -4,6 +4,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.models import (
+    ArpEntry,
     DeviceRecord,
     DeviceRole,
     Interface,
@@ -35,6 +36,7 @@ class SilverPeakAdapter(VendorAdapter):
         ("overlays", "show overlays"),
         ("policies", "show policy route"),
         ("nat", "show nat translations"),
+        ("arp", "show arp"),
     ]
     api_hint = "Silver Peak Orchestrator REST API (/gms/rest/...) or Appliance SSH"
 
@@ -54,6 +56,7 @@ class SilverPeakAdapter(VendorAdapter):
         nat_rules: List[NatRule] = []
         policies: List[PolicyRule] = []
         tunnels: List[VpnTunnel] = []
+        arp_table: List[ArpEntry] = []
 
         # Interface lines: lan0 10.30.0.1/24 up
         for m in re.finditer(r"^(lan\d+|wan\d+|mgmt\d+)\s+(\d+\.\d+\.\d+\.\d+/\d+)\s+(up|down)", combined, re.M | re.I):
@@ -108,6 +111,10 @@ class SilverPeakAdapter(VendorAdapter):
             )
             pseq += 10
 
+        # ARP table ("show arp"): 10.30.0.254  00:1a:2b:3c:4d:5e  lan0
+        for m in re.finditer(r"^\s*(\d+\.\d+\.\d+\.\d+)\s+([0-9a-fA-F:]{17})(?:\s+(\S+))?", combined, re.M):
+            arp_table.append(ArpEntry(ip=m.group(1), mac=m.group(2), interface=m.group(3) or ""))
+
         return DeviceRecord(
             id=slugify_id(hostname),
             hostname=hostname,
@@ -122,6 +129,7 @@ class SilverPeakAdapter(VendorAdapter):
             nat_rules=nat_rules,
             policies=policies,
             vpn_tunnels=tunnels,
+            arp_table=arp_table,
             default_policy_action=self.default_policy_action,
             raw_outputs=raw_outputs,
         )

@@ -4,6 +4,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.models import (
+    ArpEntry,
     DeviceRecord,
     DeviceRole,
     Interface,
@@ -50,6 +51,7 @@ class CheckPointAdapter(VendorAdapter):
         nat_rules: List[NatRule] = []
         policies: List[PolicyRule] = []
         tunnels: List[VpnTunnel] = []
+        arp_table: List[ArpEntry] = []
 
         # Gaia interfaces: set interface eth0 ipv4-address 10.0.0.1 mask-length 24
         for m in re.finditer(r"set interface\s+(\S+)\s+ipv4-address\s+(\d+\.\d+\.\d+\.\d+)\s+mask-length\s+(\d+)", combined):
@@ -82,6 +84,10 @@ class CheckPointAdapter(VendorAdapter):
             )
             seq += 10
 
+        # Gaia ARP table ("show arp dynamic all"): 10.6.0.254  00:1c:7f:aa:bb:cc  eth0
+        for m in re.finditer(r"^\s*(\d+\.\d+\.\d+\.\d+)\s+([0-9a-fA-F:]{17})(?:\s+(\S+))?", combined, re.M):
+            arp_table.append(ArpEntry(ip=m.group(1), mac=m.group(2), interface=m.group(3) or ""))
+
         return DeviceRecord(
             id=slugify_id(hostname),
             hostname=hostname,
@@ -95,6 +101,7 @@ class CheckPointAdapter(VendorAdapter):
             nat_rules=nat_rules,
             policies=policies,
             vpn_tunnels=tunnels,
+            arp_table=arp_table,
             default_policy_action=self.default_policy_action,
             raw_outputs=raw_outputs,
         )

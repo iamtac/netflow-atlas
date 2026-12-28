@@ -10,6 +10,7 @@ from app.models import (
     DeviceRole,
     Interface,
     NatRule,
+    NeighborEntry,
     PbrRule,
     PolicyRule,
     RouteEntry,
@@ -43,6 +44,7 @@ class FortinetAdapter(VendorAdapter):
         ("bgp", "get router info bgp summary"),
         ("ospf", "get router info ospf neighbor"),
         ("arp", "get system arp"),
+        ("lldp", "diagnose lldprx neighbor summary"),
     ]
     api_hint = "FortiOS REST API (Bearer token) or SSH (fortinet)"
 
@@ -63,6 +65,7 @@ class FortinetAdapter(VendorAdapter):
         policies: List[PolicyRule] = []
         tunnels: List[VpnTunnel] = []
         arp_table: List[ArpEntry] = []
+        neighbors: List[NeighborEntry] = []
         routing_neighbors: List[RoutingNeighbor] = []
 
         # --- 1A. Parse FortiOS REST JSON if returned by live API ---
@@ -324,6 +327,19 @@ class FortinetAdapter(VendorAdapter):
                 )
             )
 
+        # --- 9. LLDP neighbors ("diagnose lldprx neighbor summary") ---
+        for m in re.finditer(
+            r"^\s*(port\d+|wan\d+|lan\d+|internal\S*|dmz\S*|mgmt\S*|\S+_\S+)\s+\S+\s+\S+\s+(\S+)(?:\s+(\S+))?",
+            raw_outputs.get("lldp", ""),
+            re.M | re.I,
+        ):
+            lif, rdev, rport = m.groups()
+            if rdev.lower() in ("name", "system", "neighbor", "port", "chassis", "mac"):
+                continue
+            neighbors.append(
+                NeighborEntry(local_interface=lif, remote_device=rdev, remote_interface=rport or "", protocol="lldp")
+            )
+
         return DeviceRecord(
             id=slugify_id(hostname),
             hostname=hostname,
@@ -339,6 +355,7 @@ class FortinetAdapter(VendorAdapter):
             policies=policies,
             vpn_tunnels=tunnels,
             arp_table=arp_table,
+            neighbors=neighbors,
             routing_neighbors=routing_neighbors,
             default_policy_action=self.default_policy_action,
             raw_outputs=raw_outputs,

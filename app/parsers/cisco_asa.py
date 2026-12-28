@@ -4,6 +4,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.models import (
+    ArpEntry,
     DeviceRecord,
     DeviceRole,
     Interface,
@@ -33,6 +34,7 @@ class CiscoAsaAdapter(VendorAdapter):
         ("nat", "show nat detail"),
         ("acls", "show access-list"),
         ("vpn", "show crypto ipsec sa"),
+        ("arp", "show arp"),
         ("running_config", "show running-config"),
     ]
     api_hint = "SSH (Netmiko cisco_asa) or ASA REST API / FMC API"
@@ -52,6 +54,7 @@ class CiscoAsaAdapter(VendorAdapter):
         nat_rules: List[NatRule] = []
         policies: List[PolicyRule] = []
         tunnels: List[VpnTunnel] = []
+        arp_table: List[ArpEntry] = []
 
         # Interface blocks
         for block in re.split(r"(?m)^interface\s+", combined)[1:]:
@@ -139,6 +142,10 @@ class CiscoAsaAdapter(VendorAdapter):
         for m in re.finditer(r"current_peer\s+(\d+\.\d+\.\d+\.\d+)", combined):
             tunnels.append(VpnTunnel(name=f"IPSEC-{m.group(1)}", peer_ip=m.group(1), status="up"))
 
+        # ARP table ("show arp"): inside 10.1.0.2 0050.56aa.1122 120
+        for m in re.finditer(r"^\s*(\S+)\s+(\d+\.\d+\.\d+\.\d+)\s+([0-9a-fA-F]{4}\.[0-9a-fA-F]{4}\.[0-9a-fA-F]{4}|[0-9a-fA-F:]{17})\s+\d+", combined, re.M):
+            arp_table.append(ArpEntry(interface=m.group(1), ip=m.group(2), mac=m.group(3)))
+
         return DeviceRecord(
             id=slugify_id(hostname),
             hostname=hostname,
@@ -152,6 +159,7 @@ class CiscoAsaAdapter(VendorAdapter):
             nat_rules=nat_rules,
             policies=policies,
             vpn_tunnels=tunnels,
+            arp_table=arp_table,
             default_policy_action=self.default_policy_action,
             raw_outputs=raw_outputs,
         )

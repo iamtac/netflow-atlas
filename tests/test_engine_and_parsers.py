@@ -11,7 +11,7 @@ from app.main import app
 from app.models import TraceRequest, VendorType
 from app.parsers.registry import get_adapter
 from app.sample_topology import build_sample_topology
-from app.topology_builder import build_topology
+from app.topology_builder import build_topology, discover_unmanaged_neighbors
 from app.trace_engine import run_trace
 
 
@@ -610,6 +610,63 @@ C       192.168.162.0/24 is directly connected, port1
         self.assertEqual(hr_restored["summary"]["suppressed_count"], 0)
         restored = next(a for a in hr_restored["alerts"] if a["id"] == bgp_alert["id"])
         self.assertNotIn("suppression", restored)
+
+    def test_auto_discover_unmanaged_neighbors_and_all_vendor_lldp_arp(self) -> None:
+        # 1. Sample topology discovers unmanaged routing peers, route next-hops, ARP & MAC hosts without duplicating managed devices
+        devs, _ = build_sample_topology()
+        edges, _ = build_topology(devs)
+        disc_nodes, disc_edges = discover_unmanaged_neighbors(devs, edges)
+        managed_hosts = {d.hostname.lower() for d in devs}
+        self.assertGreaterEqual(len(disc_nodes), 4)
+        self.assertEqual(len(disc_edges), len([e for e in disc_edges if e.details.get("discovered")]))
+        disc_ips = {n["ip"] for n in disc_nodes if n["ip"]}
+        # Unmanaged peers/gateways present in sample topology
+        self.assertTrue(any(ip in disc_ips for ip in ("198.51.100.254", "10.255.99.2", "10.40.10.254", "203.0.113.254")))
+        for dn in disc_nodes:
+            self.assertNotIn(dn["hostname"].lower(), managed_hosts)
+            self.assertTrue(dn["is_discovered"])
+
+        # 2. Single FortiGate discovers route gateway + ARP hosts + LLDP neighbor
+        fgt = get_adapter(VendorType.FORTINET).parse(
+            "firewall",
+            {
+                "interfaces_phys": "==[port1]\n ip: 192.168.162.145 255.255.255.0\n status: up\n==[port2]\n ip: 10.0.0.1 255.255.255.0\n status: up\n",
+                "routes": "S* 0.0.0.0/0 [5/0] via 192.168.162.2, port1\nC 10.0.0.0/24 is directly connected, port2\n",
+                "arp": "192.168.162.1 0 00:50:56:c0:00:08 port1\n10.0.0.50 1 00:0c:29:11:22:33 port2\n",
+                "lldp": "port2 00:11:22:33:44:55 Gi1/0/1 CORE-SW-01\n",
+            },
+            mgmt_ip="192.168.162.145",
+        )
+        fgt_edges, _ = build_topology([fgt])
+        f_disc, f_dedges = discover_unmanaged_neighbors([fgt], fgt_edges)
+        f_ips = {n["ip"] for n in f_disc if n["ip"]}
+        f_hosts = {n["hostname"] for n in f_disc}
+        self.assertIn("192.168.162.2", f_ips)
+        self.assertIn("192.168.162.1", f_ips)
+        self.assertIn("10.0.0.50", f_ips)
+        self.assertIn("CORE-SW-01", f_hosts)
+        self.assertGreaterEqual(len(f_dedges), 4)
+
+        # 3. Cisco IOS LLDP detail block & HP/Aruba LLDP table parsing
+        ios = get_adapter(VendorType.CISCO_IOS).parse(
+            "R1",
+            {"lldp": "Local Intf: Gi0/1\nPort id: eth0\nSystem Name: UNMANAGED-FW\n"},
+        )
+        self.assertEqual(len(ios.neighbors), 1)
+        self.assertEqual(ios.neighbors[0].remote_device, "UNMANAGED-FW")
+        aruba = get_adapter(VendorType.HP_ARUBA).parse(
+            "SW1",
+            {"lldp": "1/1/48  00:11:22:33:44:55  port3  DC-EDGE-FGT\n"},
+        )
+        self.assertEqual(len(aruba.neighbors), 1)
+        self.assertEqual(aruba.neighbors[0].remote_device, "DC-EDGE-FGT")
+
+        # 4. API /api/topology exposes discovered_nodes
+        client = self._authed_client()
+        client.post("/api/topology/load-sample?replace=true")
+        topo = client.get("/api/topology").json()
+        self.assertIn("discovered_nodes", topo)
+        self.assertGreaterEqual(len(topo["discovered_nodes"]), 4)
 
 
 if __name__ == "__main__":
