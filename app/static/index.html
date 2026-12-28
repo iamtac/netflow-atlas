@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NetFlow Atlas — Network Topology &amp; Traffic Flow Break Analyzer</title>
-  <link rel="stylesheet" href="/static/styles.css?v=14" />
+  <link rel="stylesheet" href="/static/styles.css?v=15" />
 </head>
 <body>
   <!-- Full-Screen NOC Login Gate -->
@@ -62,6 +62,11 @@
         <span class="subtitle">Multi-Vendor Topology &amp; Packet Flow Analyzer</span>
       </div>
       <span id="modeBadge" class="badge badge-sample">SAMPLE LAB</span>
+      <div class="lab-switcher" title="Switch between Sample Lab and your blank custom labs">
+        <select id="labSelect" aria-label="Select Lab Workspace"></select>
+        <button id="btnNewLab" type="button" class="lab-btn" title="Create a new blank lab to add your own devices">+ New Lab</button>
+        <button id="btnDeleteLab" type="button" class="lab-btn danger hidden" title="Delete current custom lab">🗑</button>
+      </div>
     </div>
 
     <div class="search-wrap">
@@ -242,6 +247,19 @@
         </g>
       </svg>
 
+      <div id="emptyLabOverlay" class="empty-lab-overlay hidden">
+        <div class="empty-lab-card">
+          <div class="empty-lab-icon">🧪</div>
+          <h3 id="emptyLabTitle">Blank Lab Ready</h3>
+          <p id="emptyLabDesc" class="muted small">This lab has no network devices yet. Add your live devices, upload a CSV, or paste offline CLI outputs — the Sample Lab stays safely untouched.</p>
+          <div class="empty-lab-actions">
+            <button type="button" class="btn btn-accent" id="btnEmptyAddDevice">+ Add Device</button>
+            <button type="button" class="btn btn-secondary" id="btnEmptyCsv">📄 Bulk CSV</button>
+            <button type="button" class="btn btn-secondary" id="btnEmptyImport">📥 Import Config</button>
+          </div>
+        </div>
+      </div>
+
       <div id="hoverTooltip" class="tooltip hidden"></div>
     </section>
 
@@ -275,6 +293,37 @@
     </aside>
   </main>
 
+  <!-- Modal: Create New Blank Lab -->
+  <div id="newLabModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card" style="width:min(480px,94vw)">
+      <div class="modal-header">
+        <div>
+          <h2>🧪 Create New Blank Lab</h2>
+          <p class="muted small">Start with an empty canvas for your own devices without modifying the Sample Lab.</p>
+        </div>
+        <button class="btn-icon" data-close="newLabModal">✕</button>
+      </div>
+      <form id="newLabForm" class="modal-body">
+        <label>
+          <span>Lab / Workspace Name *</span>
+          <input id="newLabName" required placeholder="e.g., Production Firewall Lab or Acme HQ" />
+        </label>
+        <label class="mt8">
+          <span>Company Name</span>
+          <input id="newLabCompany" value="Default" placeholder="e.g., Acme Corp" />
+        </label>
+        <label class="mt8">
+          <span>Description (optional)</span>
+          <textarea id="newLabDesc" rows="2" placeholder="Optional notes about this lab or customer environment…"></textarea>
+        </label>
+        <div class="form-inline-row mt8" style="justify-content:flex-end">
+          <button type="button" class="btn btn-ghost" data-close="newLabModal">Cancel</button>
+          <button type="submit" class="btn btn-accent">Create &amp; Open Blank Lab</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Modal: Dedicated All Devices & Companies Dashboard -->
   <div id="allDevicesModal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-card wide" style="width:min(1160px,97vw)">
@@ -294,6 +343,10 @@
             <button type="button" class="pill" data-srcfilter="live">Live</button>
             <button type="button" class="pill" data-srcfilter="offline_import">Offline Import</button>
           </div>
+          <select id="allDevLabScope" style="width:auto;min-width:140px" title="Filter by Active Lab or All Labs">
+            <option value="active">Active Lab</option>
+            <option value="all">All Labs</option>
+          </select>
           <select id="allDevCompanyFilter" style="width:auto;min-width:170px">
             <option value="all">All Companies</option>
           </select>
@@ -723,9 +776,9 @@
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="/static/app.js?v=14"></script>
-  <script src="/static/ops.js?v=14"></script>
-  <script src="/static/ops_ext.js?v=14"></script>
-  <script src="/static/auth.js?v=14"></script>
+  <script src="/static/app.js?v=15"></script>
+  <script src="/static/ops.js?v=15"></script>
+  <script src="/static/ops_ext.js?v=15"></script>
+  <script src="/static/auth.js?v=15"></script>
 </body>
 </html>

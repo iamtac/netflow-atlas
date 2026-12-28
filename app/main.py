@@ -9,11 +9,12 @@ import hmac
 import io
 import json
 import os
+import re
 import secrets
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import httpx
 from fastapi import Body, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
@@ -203,6 +204,7 @@ def _to_public_cred(cred_id: str, data: Dict[str, Any]) -> CredentialProfilePubl
         vendor=data.get("vendor", "cisco_ios"),
         role=data.get("role", "router"),
         company=data.get("company", "Default"),
+        lab_id=data.get("lab_id", "sample"),
         site=data.get("site", "Main"),
         transport=data.get("transport", "ssh"),
         port=int(data.get("port", 22)),
@@ -230,9 +232,44 @@ def get_vendors() -> List[Dict[str, Any]]:
     return list_vendors()
 
 
+@app.get("/api/labs")
+def list_labs() -> List[Dict[str, Any]]:
+    return storage.list_labs()
+
+
+@app.post("/api/labs")
+def create_lab(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    name = str(payload.get("name") or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Lab name is required.")
+    company = str(payload.get("company") or "").strip() or "Default"
+    description = str(payload.get("description") or "").strip()
+    base_slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "lab"
+    lab_id = base_slug
+    idx = 2
+    while storage.get_lab(lab_id):
+        lab_id = f"{base_slug}-{idx}"
+        idx += 1
+    lab = storage.create_lab(lab_id, name=name, company=company, description=description, is_sample=False)
+    storage.log_audit("LAB_CREATED", f"Created blank lab '{name}' (company={company}, id={lab_id})")
+    return lab
+
+
+@app.delete("/api/labs/{lab_id}")
+def delete_lab(lab_id: str) -> Dict[str, Any]:
+    if not storage.get_lab(lab_id):
+        raise HTTPException(status_code=404, detail="Lab not found.")
+    labs = storage.list_labs()
+    if len(labs) <= 1:
+        raise HTTPException(status_code=400, detail="Cannot delete the last remaining lab.")
+    storage.delete_lab(lab_id)
+    storage.log_audit("LAB_DELETED", f"Deleted lab '{lab_id}'")
+    return {"status": "deleted", "id": lab_id}
+
+
 @app.get("/api/topology", response_model=TopologyResponse)
-def get_topology() -> TopologyResponse:
-    devices = storage.list_devices()
+def get_topology(lab_id: Optional[str] = None) -> TopologyResponse:
+    devices = storage.list_devices(lab_id=lab_id)
     edges, subnets = build_topology(devices)
     disc_nodes, disc_edges = discover_unmanaged_neighbors(devices, edges)
     vips = extract_vips(devices)
@@ -251,16 +288,16 @@ def get_topology() -> TopologyResponse:
 
 
 @app.get("/api/search")
-def universal_search(q: str = "") -> Dict[str, Any]:
+def universal_search(q: str = "", lab_id: Optional[str] = None) -> Dict[str, Any]:
     """Universal lookup across IP, MAC (any format), VLAN ID/name, VIP, and hostname."""
-    devices = storage.list_devices()
+    devices = storage.list_devices(lab_id=lab_id)
     return search_network(devices, q)
 
 
 @app.get("/api/health-report")
-def get_health_report() -> Dict[str, Any]:
+def get_health_report(lab_id: Optional[str] = None) -> Dict[str, Any]:
     """Return live node health, BGP/OSPF/RIP/Static neighbor status, traffic patterns, active suppressions, and alerts."""
-    devices = storage.list_devices()
+    devices = storage.list_devices(lab_id=lab_id)
     suppressions = storage.list_suppressions(only_active=True)
     return build_health_report(devices, suppressions)
 
@@ -395,20 +432,24 @@ async def simulate_device_incident(device_id: str, kind: str = "recover") -> Dic
 
 
 @app.post("/api/topology/load-sample")
-def load_sample_topology(replace: bool = False) -> Dict[str, Any]:
+def load_sample_topology(replace: bool = False, lab_id: Optional[str] = None) -> Dict[str, Any]:
+    target_lab = lab_id or "sample"
+    if not storage.get_lab(target_lab):
+        storage.create_lab(target_lab, name="Sample Lab (Demo)", company="Demo", description="Built-in 9-device multi-vendor lab", is_sample=(target_lab == "sample"))
     if replace:
-        storage.clear_devices()
+        storage.clear_devices(lab_id=target_lab if lab_id else None)
     devs, scenarios = build_sample_topology()
     for d in devs:
+        d.lab_id = target_lab
         storage.upsert_device(d)
     global _SAMPLE_SCENARIOS
     _SAMPLE_SCENARIOS = scenarios
-    return {"status": "ok", "loaded": len(devs)}
+    return {"status": "ok", "loaded": len(devs), "lab_id": target_lab}
 
 
 @app.post("/api/topology/clear")
-def clear_topology(only_sample: bool = False) -> Dict[str, Any]:
-    storage.clear_devices(only_source_type="sample" if only_sample else None)
+def clear_topology(only_sample: bool = False, lab_id: Optional[str] = None) -> Dict[str, Any]:
+    storage.clear_devices(only_source_type="sample" if only_sample else None, lab_id=lab_id)
     return {"status": "ok"}
 
 
@@ -464,6 +505,7 @@ def import_offline(req: OfflineImportRequest) -> DeviceRecord:
         source_type="offline_import",
     )
     dev.company = (req.company or "Default").strip() or "Default"
+    dev.lab_id = (req.lab_id or "sample").strip() or "sample"
     storage.upsert_device(dev)
     return dev
 
@@ -702,6 +744,7 @@ async def import_credentials_csv(
     csv_text: str = Form(default=""),
     persist_default: bool = Form(default=True),
     auto_pull: bool = Form(default=False),
+    lab_id: str = Form(default="sample"),
 ) -> Dict[str, Any]:
     raw_content = ""
     if file is not None:
@@ -769,6 +812,7 @@ async def import_credentials_csv(
             "vendor": vendor.value,
             "role": role.value,
             "company": row.get("company") or row.get("org") or row.get("customer") or "Default",
+            "lab_id": row.get("lab_id") or row.get("lab") or lab_id or "sample",
             "site": row.get("site") or "Main",
             "transport": transport,
             "port": port,
@@ -815,7 +859,7 @@ async def import_credentials_csv(
 
 @app.post("/api/trace", response_model=TraceResult)
 def execute_trace(req: TraceRequest) -> TraceResult:
-    devices = storage.list_devices()
+    devices = storage.list_devices(lab_id=req.lab_id)
     edges, _ = build_topology(devices)
     result = run_trace(devices, edges, req)
     storage.save_trace(

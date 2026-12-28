@@ -140,6 +140,24 @@ class AppStorage:
             )
             conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS labs (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    company TEXT NOT NULL DEFAULT 'Default',
+                    description TEXT NOT NULL DEFAULT '',
+                    is_sample INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO labs (id, name, company, description, is_sample)
+                VALUES ('sample', 'Sample Lab (Demo)', 'Demo', 'Built-in 9-device multi-vendor lab', 1)
+                """
+            )
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS alert_suppressions (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     alert_id TEXT NOT NULL,
@@ -159,10 +177,13 @@ class AppStorage:
             )
             conn.commit()
 
-    def list_devices(self) -> List[DeviceRecord]:
+    def list_devices(self, lab_id: Optional[str] = None) -> List[DeviceRecord]:
         with self._connect() as conn:
             rows = conn.execute("SELECT payload FROM devices ORDER BY hostname ASC").fetchall()
-        return [DeviceRecord.model_validate_json(r["payload"]) for r in rows]
+        devs = [DeviceRecord.model_validate_json(r["payload"]) for r in rows]
+        if lab_id:
+            return [d for d in devs if (d.lab_id or "sample") == lab_id]
+        return devs
 
     def get_device(self, device_id: str) -> Optional[DeviceRecord]:
         with self._connect() as conn:
@@ -214,13 +235,73 @@ class AppStorage:
             conn.commit()
             return cur.rowcount > 0
 
-    def clear_devices(self, only_source_type: Optional[str] = None) -> None:
+    def clear_devices(self, only_source_type: Optional[str] = None, lab_id: Optional[str] = None) -> None:
+        if lab_id:
+            for d in self.list_devices(lab_id=lab_id):
+                if only_source_type and d.source_type != only_source_type:
+                    continue
+                self.delete_device(d.id)
+            return
         with self._connect() as conn:
             if only_source_type:
                 conn.execute("DELETE FROM devices WHERE source_type = ?", (only_source_type,))
             else:
                 conn.execute("DELETE FROM devices")
             conn.commit()
+
+    # --- Labs / Workspaces ---
+    def list_labs(self) -> List[Dict[str, Any]]:
+        devs = self.list_devices()
+        counts: Dict[str, int] = {}
+        for d in devs:
+            lid = d.lab_id or "sample"
+            counts[lid] = counts.get(lid, 0) + 1
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, name, company, description, is_sample, created_at FROM labs ORDER BY is_sample DESC, name ASC"
+            ).fetchall()
+        out = []
+        for r in rows:
+            item = dict(r)
+            item["is_sample"] = bool(item["is_sample"])
+            item["device_count"] = counts.get(item["id"], 0)
+            out.append(item)
+        return out
+
+    def get_lab(self, lab_id: str) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, name, company, description, is_sample, created_at FROM labs WHERE id = ?",
+                (lab_id,),
+            ).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["is_sample"] = bool(d["is_sample"])
+        return d
+
+    def create_lab(
+        self,
+        lab_id: str,
+        name: str,
+        company: str = "Default",
+        description: str = "",
+        is_sample: bool = False,
+    ) -> Dict[str, Any]:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO labs (id, name, company, description, is_sample) VALUES (?, ?, ?, ?, ?)",
+                (lab_id, name, company or "Default", description or "", 1 if is_sample else 0),
+            )
+            conn.commit()
+        return {"id": lab_id, "name": name, "company": company or "Default", "description": description or "", "is_sample": is_sample, "device_count": 0}
+
+    def delete_lab(self, lab_id: str) -> bool:
+        self.clear_devices(lab_id=lab_id)
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM labs WHERE id = ?", (lab_id,))
+            conn.commit()
+            return cur.rowcount > 0
 
     def update_device_position(self, device_id: str, x: float, y: float) -> bool:
         device = self.get_device(device_id)

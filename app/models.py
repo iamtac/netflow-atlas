@@ -308,6 +308,7 @@ class DeviceRecord(BaseModel):
     os_version: str = ""
     mgmt_ip: str = ""
     company: str = "Default"
+    lab_id: str = "sample"
     site: str = "Main"
     source_type: str = "sample"  # sample, live_ssh, live_api, offline_import
     last_pulled: str = Field(default_factory=utc_now_iso)
@@ -354,6 +355,7 @@ class CredentialProfileInput(BaseModel):
     vendor: VendorType = VendorType.CISCO_IOS
     role: DeviceRole = DeviceRole.ROUTER
     company: str = "Default"
+    lab_id: str = "sample"
     site: str = "Main"
     transport: str = "ssh"  # ssh, rest_api
     port: int = 22
@@ -373,6 +375,7 @@ class CredentialProfilePublic(BaseModel):
     vendor: VendorType
     role: DeviceRole
     company: str = "Default"
+    lab_id: str = "sample"
     site: str
     transport: str
     port: int
@@ -395,6 +398,7 @@ class OfflineImportRequest(BaseModel):
     role: Optional[DeviceRole] = None
     mgmt_ip: str = ""
     company: str = "Default"
+    lab_id: str = "sample"
     site: str = "Imported"
     raw_text: str
 
@@ -437,6 +441,7 @@ class TraceRequest(BaseModel):
     start_device_id: Optional[str] = None
     vrf: Optional[str] = None
     fqdn: Optional[str] = None
+    lab_id: Optional[str] = None
     check_return_path: bool = True
     app_hint: Optional[str] = None
 

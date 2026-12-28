@@ -693,6 +693,42 @@ C       192.168.162.0/24 is directly connected, port1
         self.assertEqual(r_comp.status_code, 200)
         self.assertEqual(client.get("/api/devices/hq-core-rtr").json()["company"], "Globex Ltd")
 
+    def test_blank_labs_isolation_and_lifecycle(self) -> None:
+        client = self._authed_client()
+        client.post("/api/topology/load-sample?replace=true")
+        labs0 = client.get("/api/labs").json()
+        self.assertTrue(any(l["id"] == "sample" and l["is_sample"] for l in labs0))
+
+        # Create a brand-new blank lab
+        r_lab = client.post("/api/labs", json={"name": "Acme Prod Lab", "company": "Acme Corp", "description": "Isolated prod workspace"})
+        self.assertEqual(r_lab.status_code, 200, r_lab.text)
+        lid = r_lab.json()["id"]
+
+        # Blank lab starts with 0 devices & mode == "empty"
+        topo_blank = client.get(f"/api/topology?lab_id={lid}").json()
+        self.assertEqual(len(topo_blank["devices"]), 0)
+        self.assertEqual(topo_blank["mode"], "empty")
+        self.assertEqual(len(topo_blank["scenarios"]), 0)
+
+        # Sample lab still has all 9 devices untouched
+        topo_sample = client.get("/api/topology?lab_id=sample").json()
+        self.assertEqual(len(topo_sample["devices"]), 9)
+
+        # Add a device strictly into the blank lab
+        imp = client.post("/api/devices/import-offline", json={
+            "hostname": "ACME-EDGE-FW", "vendor": "fortinet", "mgmt_ip": "10.99.0.1",
+            "company": "Acme Corp", "lab_id": lid, "site": "HQ",
+            "raw_text": "==[port1]\n ip: 10.99.0.1 255.255.255.0\n status: up\n",
+        })
+        self.assertEqual(imp.status_code, 200)
+        self.assertEqual(len(client.get(f"/api/topology?lab_id={lid}").json()["devices"]), 1)
+        self.assertEqual(len(client.get("/api/topology?lab_id=sample").json()["devices"]), 9)
+
+        # Delete blank lab cleanly -> removes its device, keeps Sample Lab intact
+        self.assertEqual(client.delete(f"/api/labs/{lid}").status_code, 200)
+        self.assertFalse(any(l["id"] == lid for l in client.get("/api/labs").json()))
+        self.assertEqual(len(client.get("/api/topology?lab_id=sample").json()["devices"]), 9)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

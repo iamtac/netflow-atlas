@@ -2,6 +2,8 @@
 
 const state = {
   topology: { devices: [], edges: [], discovered_nodes: [], vips: [], scenarios: [], mode: "sample" },
+  labs: [],
+  activeLabId: localStorage.getItem("netflow_active_lab") || "sample",
   vendors: [],
   layer: "all",
   showVipNodes: true,
@@ -22,6 +24,7 @@ const state = {
   quickAddSubmitMode: "poll",
   allDevSourceFilter: "all",
   allDevCompanyFilter: "all",
+  allDevLabScope: "active",
   view: { x: 0, y: 0, scale: 1 },
   draggingNode: null,
   panning: null,
@@ -287,10 +290,36 @@ function computeDiscoveredPositions(devMap) {
 }
 
 // ---------- Data Loading ----------
+function activeLabObj() {
+  return (state.labs || []).find((l) => l.id === state.activeLabId) || null;
+}
+
+async function loadLabs() {
+  state.labs = await api("/api/labs");
+  if (!state.labs.some((l) => l.id === state.activeLabId) && state.labs.length) {
+    state.activeLabId = state.labs[0].id;
+    localStorage.setItem("netflow_active_lab", state.activeLabId);
+  }
+  const sel = document.getElementById("labSelect");
+  if (sel) {
+    sel.innerHTML = state.labs.map((l) => `<option value="${esc(l.id)}">${esc(l.name)} [${l.device_count}]</option>`).join("");
+    sel.value = state.activeLabId;
+  }
+  const delBtn = document.getElementById("btnDeleteLab");
+  const cur = activeLabObj();
+  if (delBtn) delBtn.classList.toggle("hidden", !cur || cur.is_sample || state.labs.length <= 1);
+  // Pre-fill default company on Quick Add / Creds / Import forms for custom labs
+  if (cur && !cur.is_sample && cur.company) {
+    const qaC = document.getElementById("qaCompany");
+    if (qaC && (!qaC.value || qaC.value === "Default")) qaC.value = cur.company;
+  }
+}
+
 async function init() {
   try {
     state.vendors = await api("/api/vendors");
     populateVendorSelects();
+    await loadLabs();
     await loadTopology();
     fitView();
   } catch (err) {
@@ -305,7 +334,7 @@ async function loadTopology() {
   for (const old of state.topology.devices || []) {
     if (old.x != null && old.y != null) prevPos.set(old.id, { x: old.x, y: old.y });
   }
-  state.topology = await api("/api/topology");
+  state.topology = await api(`/api/topology?lab_id=${encodeURIComponent(state.activeLabId)}`);
   if (!state.topology.vips) state.topology.vips = [];
   if (!state.topology.discovered_nodes) state.topology.discovered_nodes = [];
   for (const d of state.topology.devices) {
@@ -316,9 +345,21 @@ async function loadTopology() {
   }
   assignMissingCoordinates();
   const badge = document.getElementById("modeBadge");
-  badge.className = `badge badge-${state.topology.mode === "live" ? "live" : state.topology.mode === "mixed" ? "mixed" : "sample"}`;
-  badge.textContent = state.topology.mode === "live" ? "LIVE DEVICES" : state.topology.mode === "mixed" ? "MIXED MODE" : "SAMPLE LAB";
+  const mode = state.topology.mode;
+  badge.className = `badge badge-${mode === "live" ? "live" : mode === "mixed" ? "mixed" : "sample"}`;
+  badge.textContent = mode === "live" ? "LIVE DEVICES" : mode === "mixed" ? "MIXED MODE" : mode === "empty" ? "BLANK LAB" : "SAMPLE LAB";
+  // Toggle friendly blank lab overlay
+  const emptyOv = document.getElementById("emptyLabOverlay");
+  if (emptyOv) {
+    const isEmpty = state.topology.devices.length === 0;
+    emptyOv.classList.toggle("hidden", !isEmpty);
+    if (isEmpty) {
+      const cur = activeLabObj();
+      document.getElementById("emptyLabTitle").textContent = cur ? `${cur.name} — Blank Lab Ready` : "Blank Lab Ready";
+    }
+  }
   await refreshHealthSummary();
+  await loadLabs();
   const durMs = Math.round(performance.now() - t0);
   const pill = document.getElementById("fetchDurationPill");
   if (pill) pill.textContent = `⏱ Fetch: ${durMs} ms`;
@@ -328,7 +369,7 @@ async function loadTopology() {
 
 async function refreshHealthSummary() {
   try {
-    state.healthReport = await api("/api/health-report");
+    state.healthReport = await api(`/api/health-report?lab_id=${encodeURIComponent(state.activeLabId)}`);
     const s = state.healthReport.summary;
     const btn = document.getElementById("btnOpenHealth");
     const lbl = document.getElementById("healthBtnLabel");
@@ -418,7 +459,7 @@ function clearSearchHighlight() {
 
 async function executeSearch(q) {
   try {
-    const data = await api(`/api/search?q=${encodeURIComponent(q)}`);
+    const data = await api(`/api/search?q=${encodeURIComponent(q)}&lab_id=${encodeURIComponent(state.activeLabId)}`);
     state.searchHighlightDevices = new Set(data.highlight_device_ids || []);
     state.searchHighlightVips = new Set(data.highlight_vip_ids || []);
     renderSearchDropdown(data);
@@ -1083,6 +1124,7 @@ async function runTrace(ev) {
     dst_port: parseInt(document.getElementById("dstPort").value || "0", 10),
     vrf: document.getElementById("vrfInput").value.trim() || null,
     fqdn: document.getElementById("fqdnInput").value.trim() || null,
+    lab_id: state.activeLabId,
     check_return_path: document.getElementById("checkReturn").checked,
   };
   const btn = document.getElementById("btnTrace");
@@ -1526,13 +1568,19 @@ function isDemoDevice(d) {
   return d.source_type === "sample" || String(d.company || "").toLowerCase() === "demo";
 }
 
-function openAllDevicesDashboard() {
+async function openAllDevicesDashboard() {
   document.getElementById("allDevicesModal").classList.remove("hidden");
-  renderAllDevicesDashboard();
+  await renderAllDevicesDashboard();
 }
 
-function renderAllDevicesDashboard() {
-  const devs = state.topology.devices || [];
+async function renderAllDevicesDashboard() {
+  let devs = state.topology.devices || [];
+  let vipsAll = state.topology.vips || [];
+  if (state.allDevLabScope === "all") {
+    const allTopo = await api("/api/topology");
+    devs = allTopo.devices || [];
+    vipsAll = allTopo.vips || [];
+  }
   const demoCnt = devs.filter(isDemoDevice).length;
   const liveCnt = devs.filter((d) => d.source_type === "live_ssh" || d.source_type === "live_api").length;
   const companies = Array.from(new Set(devs.map((d) => d.company || "Default"))).sort((a, b) => a.localeCompare(b));
@@ -1573,7 +1621,7 @@ function renderAllDevicesDashboard() {
     return;
   }
   const vipsByOwner = new Map();
-  for (const v of state.topology.vips || []) {
+  for (const v of vipsAll) {
     vipsByOwner.set(v.owner_device_id, (vipsByOwner.get(v.owner_device_id) || 0) + 1);
   }
   wrap.innerHTML = `<table class="data-table"><thead><tr><th>Device</th><th>Company</th><th>Type</th><th>Vendor / Role</th><th>Mgmt IP / Site</th><th>Objects</th><th>Status / Pull</th><th>Actions</th></tr></thead><tbody>${
@@ -1657,6 +1705,69 @@ function renderAllDevicesDashboard() {
 // ---------- Event Listeners ----------
 document.getElementById("traceForm").addEventListener("submit", runTrace);
 document.getElementById("btnOpenAllDevices").onclick = openAllDevicesDashboard;
+document.getElementById("allDevLabScope").onchange = (e) => { state.allDevLabScope = e.target.value; renderAllDevicesDashboard(); };
+document.getElementById("labSelect").onchange = async (e) => {
+  state.activeLabId = e.target.value;
+  localStorage.setItem("netflow_active_lab", state.activeLabId);
+  state.traceResult = null;
+  state.selectedDeviceId = null;
+  state.selectedVipId = null;
+  document.getElementById("inspectorDrawer").classList.add("hidden");
+  await loadTopology();
+  fitView();
+};
+document.getElementById("btnNewLab").onclick = () => {
+  document.getElementById("newLabName").value = "";
+  document.getElementById("newLabCompany").value = "Default";
+  document.getElementById("newLabDesc").value = "";
+  document.getElementById("newLabModal").classList.remove("hidden");
+  setTimeout(() => document.getElementById("newLabName").focus(), 50);
+};
+document.getElementById("btnDeleteLab").onclick = async () => {
+  const cur = activeLabObj();
+  if (!cur || cur.is_sample) return;
+  if (!window.confirm(`Delete lab "${cur.name}" and all ${cur.device_count} device(s) inside it?`)) return;
+  try {
+    await api(`/api/labs/${encodeURIComponent(cur.id)}`, { method: "DELETE" });
+    state.activeLabId = "sample";
+    localStorage.setItem("netflow_active_lab", "sample");
+    toast(`Deleted lab "${cur.name}"`, "info");
+    await loadTopology();
+    fitView();
+  } catch (err) {
+    toast(`Delete failed: ${err.message}`, "error");
+  }
+};
+document.getElementById("newLabForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const lab = await api("/api/labs", {
+      method: "POST",
+      body: JSON.stringify({
+        name: document.getElementById("newLabName").value.trim(),
+        company: document.getElementById("newLabCompany").value.trim() || "Default",
+        description: document.getElementById("newLabDesc").value.trim(),
+      }),
+    });
+    document.getElementById("newLabModal").classList.add("hidden");
+    state.activeLabId = lab.id;
+    localStorage.setItem("netflow_active_lab", lab.id);
+    state.traceResult = null;
+    state.selectedDeviceId = null;
+    document.getElementById("inspectorDrawer").classList.add("hidden");
+    toast(`Created blank lab "${lab.name}" — ready for your devices!`, "success");
+    await loadTopology();
+    fitView();
+  } catch (err) {
+    toast(`Create lab failed: ${err.message}`, "error");
+  }
+});
+document.getElementById("btnEmptyAddDevice").onclick = () => openAddDeviceDashboard("quick");
+document.getElementById("btnEmptyCsv").onclick = () => {
+  openCredsModal();
+  document.querySelector('.mode-tab[data-credmode="csv"]')?.click();
+};
+document.getElementById("btnEmptyImport").onclick = () => document.getElementById("importModal").classList.remove("hidden");
 document.getElementById("allDevCompanyFilter").onchange = (e) => { state.allDevCompanyFilter = e.target.value; renderAllDevicesDashboard(); };
 document.getElementById("allDevSearch").addEventListener("input", renderAllDevicesDashboard);
 document.querySelectorAll("#allDevSourceFilters .pill").forEach((p) => {
@@ -1672,13 +1783,13 @@ document.getElementById("btnAllDevAdd").onclick = () => {
   openAddDeviceDashboard("quick");
 };
 document.getElementById("btnAllDevLoadDemo").onclick = async () => {
-  await api("/api/topology/load-sample?replace=false", { method: "POST" });
+  await api(`/api/topology/load-sample?replace=false&lab_id=${encodeURIComponent(state.activeLabId)}`, { method: "POST" });
   toast("Demo lab devices loaded under Company: Demo", "success");
   await loadTopology();
   renderAllDevicesDashboard();
 };
 document.getElementById("btnAllDevRemoveDemo").onclick = async () => {
-  await api("/api/topology/clear?only_sample=true", { method: "POST" });
+  await api(`/api/topology/clear?only_sample=true&lab_id=${encodeURIComponent(state.activeLabId)}`, { method: "POST" });
   toast("Removed all Demo lab devices (live devices kept)", "info");
   await loadTopology();
   renderAllDevicesDashboard();
@@ -1720,6 +1831,7 @@ document.getElementById("quickAddForm").addEventListener("submit", async (e) => 
     vendor: fd.get("vendor"),
     role: fd.get("role"),
     company: fd.get("company") || "Default",
+    lab_id: state.activeLabId,
     site: fd.get("site") || "Main",
     transport: fd.get("transport"),
     port: parseInt(fd.get("port") || "22", 10),
@@ -1842,7 +1954,7 @@ document.getElementById("btnClearTrace").onclick = () => {
 };
 
 document.getElementById("btnReloadSample").onclick = async () => {
-  await api("/api/topology/load-sample?replace=true", { method: "POST" });
+  await api(`/api/topology/load-sample?replace=true&lab_id=${encodeURIComponent(state.activeLabId)}`, { method: "POST" });
   state.traceResult = null;
   toast("Loaded 9-device multi-vendor lab topology", "success");
   await loadTopology();
@@ -1858,6 +1970,7 @@ document.getElementById("credForm").addEventListener("submit", async (e) => {
     vendor: fd.get("vendor"),
     role: fd.get("role"),
     company: fd.get("company") || "Default",
+    lab_id: state.activeLabId,
     site: fd.get("site"),
     transport: fd.get("transport"),
     port: parseInt(fd.get("port") || "22", 10),
@@ -1949,6 +2062,7 @@ document.getElementById("csvCredForm").addEventListener("submit", async (e) => {
     else fd.append("csv_text", text);
     fd.append("persist_default", document.getElementById("csvPersistDefault").checked ? "true" : "false");
     fd.append("auto_pull", document.getElementById("csvAutoPull").checked ? "true" : "false");
+    fd.append("lab_id", state.activeLabId);
 
     const resp = await fetch("/api/credentials/import-csv", { method: "POST", body: fd });
     const data = await resp.json();
@@ -2001,6 +2115,7 @@ document.getElementById("importForm").addEventListener("submit", async (e) => {
         vendor: fd.get("vendor"),
         mgmt_ip: fd.get("mgmt_ip") || "",
         company: fd.get("company") || "Default",
+        lab_id: state.activeLabId,
         site: fd.get("site") || "Imported",
         raw_text: fd.get("raw_text"),
       }),
