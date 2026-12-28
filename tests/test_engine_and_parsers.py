@@ -492,6 +492,76 @@ class TestFastApiEndpoints(unittest.TestCase):
         self.assertNotIn("HA_FAILOVER", pa_cats_after)
         self.assertNotIn("INTERFACE_DOWN", pa_cats_after)
 
+    def test_fortigate_vm64_physical_and_cfg_interfaces(self) -> None:
+        raw_phys = """
+== [onboard]
+    ==[port1]
+        mode: dhcp
+        ip: 192.168.162.145 255.255.255.0
+        status: up
+        speed: 1000Mbps (Duplex: full)
+    ==[port2]
+        mode: static
+        ip: 10.0.0.1 255.255.255.0
+        status: up
+        speed: 1000Mbps (Duplex: full)
+    ==[port3]
+        mode: static
+        ip: 0.0.0.0 0.0.0.0
+        status: down
+        speed: n/a
+    ==[port4]
+        mode: static
+        ip: 0.0.0.0 0.0.0.0
+        status: down
+        speed: n/a
+"""
+        raw_cfg = """
+config system interface
+    edit "port1"
+        set vdom "root"
+        set mode dhcp
+        set allowaccess ping https ssh http fgfm
+    next
+    edit "port2"
+        set vdom "root"
+        set ip 10.0.0.1 255.255.255.0
+        set allowaccess ping
+    next
+    edit "ssl.root"
+        set vdom "root"
+        set type tunnel
+    next
+end
+"""
+        raw_arp = """
+Address           Age(min)   Hardware Addr      Interface
+192.168.162.1     0          00:50:56:c0:00:08  port1
+10.0.0.10         1          00:0c:29:aa:bb:cc  port2
+"""
+        raw_rt = """
+S*      0.0.0.0/0 [5/0] via 192.168.162.2, port1
+C       10.0.0.0/24 is directly connected, port2
+C       192.168.162.0/24 is directly connected, port1
+"""
+        dev = get_adapter(VendorType.FORTINET).parse(
+            "firewall",
+            {"interfaces_phys": raw_phys, "interfaces_cfg": raw_cfg, "arp": raw_arp, "routes": raw_rt},
+            mgmt_ip="192.168.162.145",
+        )
+        imap = {i.name: i for i in dev.interfaces}
+        self.assertGreaterEqual(len(imap), 5)
+        self.assertEqual(imap["port1"].ip, "192.168.162.145")
+        self.assertEqual(imap["port1"].mask_len, 24)
+        self.assertTrue(imap["port1"].oper_up)
+        self.assertEqual(imap["port2"].ip, "10.0.0.1")
+        self.assertTrue(imap["port2"].oper_up)
+        self.assertFalse(imap["port3"].oper_up)
+        self.assertFalse(imap["port4"].oper_up)
+        self.assertIn("ssl.root", imap)
+        self.assertEqual(len(dev.arp_table), 2)
+        self.assertEqual(len(dev.routes), 3)
+
     def test_alert_suppress_and_remark_planned_maintenance(self) -> None:
         client = self._authed_client()
         client.post("/api/topology/load-sample?replace=true")
