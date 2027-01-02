@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import smtplib
 from datetime import datetime, timezone
@@ -9,8 +10,43 @@ from typing import Any, Dict, List, Set
 
 import httpx
 
+from app.collector import pull_device
 from app.health import build_health_report
 from app.storage import AppStorage
+
+
+def _device_fingerprint(dev: Any) -> str:
+    payload = json.dumps(
+        {
+            "status": dev.status,
+            "if": [(i.name, i.ip, i.mask_len, i.oper_up, i.admin_up) for i in dev.interfaces],
+            "rt": sorted((r.vrf, r.prefix, r.next_hop or "", r.interface or "", r.protocol) for r in dev.routes),
+            "pol": len(dev.policies),
+            "nat": len(dev.nat_rules),
+            "arp": sorted((a.ip, a.mac, a.interface or "") for a in dev.arp_table),
+            "nbr": sorted((n.protocol, n.local_interface, n.remote_device, n.remote_ip or "") for n in dev.neighbors),
+            "rnbr": sorted((n.protocol, n.peer_ip, n.state, n.is_up) for n in dev.routing_neighbors),
+        },
+        sort_keys=True,
+    )
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()
+
+
+def _diff_summary(old_dev: Any, new_dev: Any) -> str:
+    parts = []
+    if len(old_dev.interfaces) != len(new_dev.interfaces):
+        parts.append(f"IF {len(old_dev.interfaces)}→{len(new_dev.interfaces)}")
+    if len(old_dev.routes) != len(new_dev.routes):
+        parts.append(f"Routes {len(old_dev.routes)}→{len(new_dev.routes)}")
+    elif sorted((r.prefix, r.next_hop or "") for r in old_dev.routes) != sorted((r.prefix, r.next_hop or "") for r in new_dev.routes):
+        parts.append("Routes changed")
+    if len(old_dev.policies) != len(new_dev.policies):
+        parts.append(f"Policies {len(old_dev.policies)}→{len(new_dev.policies)}")
+    if len(old_dev.routing_neighbors) != len(new_dev.routing_neighbors) or sorted((n.peer_ip, n.is_up) for n in old_dev.routing_neighbors) != sorted((n.peer_ip, n.is_up) for n in new_dev.routing_neighbors):
+        parts.append("Routing peers changed")
+    if len(old_dev.neighbors) != len(new_dev.neighbors):
+        parts.append(f"LLDP/CDP {len(old_dev.neighbors)}→{len(new_dev.neighbors)}")
+    return ", ".join(parts) or "config/state updated"
 
 
 class EventHub:
@@ -87,6 +123,7 @@ class BackgroundMonitor:
         self._last_alert_ids: Set[str] = set()
         self._last_node_status: Dict[str, str] = {}
         self._last_device_probe: Dict[str, float] = {}
+        self._last_device_pull: Dict[str, float] = {}
         self._last_global_check: float = 0.0
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
@@ -132,7 +169,32 @@ class BackgroundMonitor:
                                     dev.status = new_st
                                     dev.error_message = None if up else f"TCP check failed on {cred['mgmt_ip']}:{port} (interval {intv}s)"
                                     self.storage.upsert_device(dev)
+                                    await self.hub.broadcast("topology_updated", {"event": {"message": f"{dev.hostname} status changed to {new_st.upper()}", "severity": "critical" if not up else "info"}, "device_id": dev.id, "lab_id": dev.lab_id})
                                     await self.run_check(manual=False)
+
+                            # Periodic live config re-pull (safe min 30s) so route/interface/peer changes appear automatically!
+                            pull_intv = max(30, intv)
+                            if up and dev and (now - self._last_device_pull.get(cid, 0.0)) >= pull_intv:
+                                self._last_device_pull[cid] = now
+                                try:
+                                    poll_cfg = dict(cred)
+                                    poll_cfg["lab_id"] = dev.lab_id or "sample"
+                                    poll_cfg["hostname"] = dev.hostname
+                                    poll_cfg["company"] = dev.company or poll_cfg.get("company", "Default")
+                                    old_fp = _device_fingerprint(dev)
+                                    fresh = await pull_device(poll_cfg)
+                                    fresh.id = dev.id
+                                    fresh.lab_id = dev.lab_id
+                                    fresh.x = dev.x
+                                    fresh.y = dev.y
+                                    fresh.company = dev.company or fresh.company
+                                    if _device_fingerprint(fresh) != old_fp:
+                                        diff_msg = _diff_summary(dev, fresh)
+                                        self.storage.upsert_device(fresh)
+                                        ev = self.storage.save_event("monitor", "info", "TOPOLOGY_CHANGED", fresh.hostname, f"{fresh.hostname}: {diff_msg}")
+                                        await self.hub.broadcast("topology_updated", {"event": ev, "device_id": fresh.id, "lab_id": fresh.lab_id})
+                                except Exception:
+                                    pass
 
                 # 2. Global health / alert report check
                 global_intv_sec = max(30, int(cfg.get("interval_minutes", 5)) * 60)

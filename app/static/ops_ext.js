@@ -15,6 +15,14 @@ function initLiveEventStream() {
         if (window.Notification && Notification.permission === "granted" && sev !== "info") {
           new Notification("NetFlow Atlas Alert", { body: title });
         }
+        if (msg.type === "topology_updated") {
+          if (typeof loadTopology === "function") await loadTopology();
+          if (typeof state !== "undefined" && state.selectedDeviceId && typeof openInspector === "function") {
+            const cur = (state.topology.devices || []).find((x) => x.id === state.selectedDeviceId);
+            if (cur) renderInspectorBody(cur);
+          }
+          return;
+        }
         if (typeof refreshHealthSummary === "function") await refreshHealthSummary();
         if (typeof renderTopology === "function") renderTopology();
       } catch {}

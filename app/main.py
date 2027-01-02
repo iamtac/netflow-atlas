@@ -614,6 +614,8 @@ async def pull_single_credential(cred_id: str) -> Dict[str, Any]:
         rec["last_pull_duration_ms"] = dev.last_pull_duration_ms
         vault.put(cred_id, rec, persist=bool(rec.get("persist_credentials", True)))
         storage.log_audit("LIVE_PULL", f"Pulled {dev.hostname} in {dev.last_pull_duration_ms} ms")
+        ev = storage.save_event("live_poll", "info", "TOPOLOGY_CHANGED", dev.hostname, f"Updated {dev.hostname} ({len(dev.interfaces)} IF, {len(dev.routes)} routes)")
+        await event_hub.broadcast("topology_updated", {"event": ev, "device_id": dev.id, "lab_id": dev.lab_id})
         return {"status": "success", "duration_ms": dev.last_pull_duration_ms, "device": dev.model_dump()}
     except Exception as exc:
         dur = round((time.perf_counter() - t0) * 1000.0, 1)
@@ -672,6 +674,8 @@ async def poll_device_by_id(device_id: str) -> Dict[str, Any]:
         rec["last_pull_duration_ms"] = fresh.last_pull_duration_ms
         vault.put(match_cid, rec, persist=bool(rec.get("persist_credentials", True)))
         storage.log_audit("LIVE_PULL", f"Polled {fresh.hostname} (lab={dev_lab}) in {fresh.last_pull_duration_ms} ms")
+        ev = storage.save_event("live_poll", "info", "TOPOLOGY_CHANGED", fresh.hostname, f"Updated {fresh.hostname} ({len(fresh.interfaces)} IF, {len(fresh.routes)} routes)")
+        await event_hub.broadcast("topology_updated", {"event": ev, "device_id": fresh.id, "lab_id": dev_lab})
         return {"status": "success", "duration_ms": fresh.last_pull_duration_ms, "device": fresh.model_dump()}
     except Exception as exc:
         dur = round((time.perf_counter() - t0) * 1000.0, 1)

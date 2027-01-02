@@ -2516,3 +2516,12 @@ document.getElementById("suppressForm").addEventListener("submit", async (e) => 
 });
 
 // Initialization is triggered by auth.js after successful session verification!
+// Keep diagram automatically synced if another tab, CLI poll, or background monitor updates a device.
+setInterval(() => {
+  if (document.hidden || state.draggingNode || state.panning) return;
+  const loginOv = document.getElementById("loginOverlay");
+  if (loginOv && !loginOv.classList.contains("hidden")) return;
+  const openModal = document.querySelector(".modal:not(.hidden)");
+  if (openModal) return;
+  loadTopology().catch(() => {});
+}, 15000);
