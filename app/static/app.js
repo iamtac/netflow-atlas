@@ -7,7 +7,7 @@ const state = {
   vendors: [],
   layer: "all",
   showVipNodes: true,
-  showDiscovered: true,
+  showDiscovered: false,
   groupBySite: false,
   selectedDeviceId: null,
   selectedVipId: null,
@@ -229,9 +229,9 @@ function computeVipPositions(devMap) {
   for (const [ownerId, list] of byOwner.entries()) {
     const owner = devMap.get(ownerId);
     if (!owner) continue;
-    const isBelow = owner.role === "load_balancer" || owner.y >= 380;
-    const yBase = isBelow ? owner.y + 92 : owner.y - 92;
-    const spacing = 144;
+    const isBelow = owner.role === "load_balancer" || owner.role === "firewall" || owner.y >= 380;
+    const yBase = isBelow ? owner.y + 108 : owner.y - 108;
+    const spacing = 138;
     list.forEach((v, i) => {
       const xOff = (i - (list.length - 1) / 2) * spacing;
       positions.set(v.id, { x: owner.x + xOff, y: yBase });
@@ -361,6 +361,12 @@ async function loadTopology() {
   }
   await refreshHealthSummary();
   await loadLabs();
+  const discBtn = document.getElementById("btnToggleDiscovered");
+  if (discBtn) {
+    const dc = (state.topology.discovered_nodes || []).length;
+    discBtn.classList.toggle("active", state.showDiscovered);
+    discBtn.textContent = `Auto-Discover${dc ? ` (${dc})` : ""}: ${state.showDiscovered ? "ON" : "OFF"}`;
+  }
   const durMs = Math.round(performance.now() - t0);
   const pill = document.getElementById("fetchDurationPill");
   if (pill) pill.textContent = `⏱ Fetch: ${durMs} ms`;
@@ -816,8 +822,13 @@ function renderTopology() {
 
     const g = el("g", { class: cls.join(" "), transform: `translate(${d.x}, ${d.y})`, "data-id": d.id }, nodesLayer);
 
-    el("rect", { x: -NODE_W / 2, y: -NODE_H / 2, width: NODE_W, height: NODE_H, rx: 11, class: "node-card" }, g);
-    el("rect", { x: -NODE_W / 2, y: -NODE_H / 2, width: NODE_W, height: 4, rx: 2, fill: roleColor(d.role), opacity: 0.9 }, g);
+    el("rect", { x: -NODE_W / 2, y: -NODE_H / 2, width: NODE_W, height: NODE_H, rx: 12, class: "node-card" }, g);
+    el("rect", { x: -NODE_W / 2 + 12, y: -NODE_H / 2 + 1.5, width: NODE_W - 24, height: 3, rx: 1.5, fill: roleColor(d.role), opacity: 0.95 }, g);
+    // Crisp live status dot (top-right inside card)
+    el("circle", {
+      cx: NODE_W / 2 - 11, cy: -NODE_H / 2 + 12, r: 3.4,
+      fill: (d.status === "offline" || d.status === "down") ? "#ef4444" : (hasCritInc ? "#ef4444" : hasWarnInc ? "#f59e0b" : "#10b981"),
+    }, g);
 
     // Real network engineering symbol
     drawDeviceSymbol(g, d.role, 0, -16);
@@ -1955,8 +1966,9 @@ document.getElementById("btnToggleVips").onclick = (e) => {
 
 document.getElementById("btnToggleDiscovered").onclick = (e) => {
   state.showDiscovered = !state.showDiscovered;
+  const dc = (state.topology.discovered_nodes || []).length;
   e.target.classList.toggle("active", state.showDiscovered);
-  e.target.textContent = `Auto-Discover: ${state.showDiscovered ? "ON" : "OFF"}`;
+  e.target.textContent = `Auto-Discover${dc ? ` (${dc})` : ""}: ${state.showDiscovered ? "ON" : "OFF"}`;
   renderTopology();
 };
 

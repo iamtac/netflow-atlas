@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NetFlow Atlas — Network Topology &amp; Traffic Flow Break Analyzer</title>
-  <link rel="stylesheet" href="/static/styles.css?v=16" />
+  <link rel="stylesheet" href="/static/styles.css?v=17" />
 </head>
 <body>
   <!-- Full-Screen NOC Login Gate -->
@@ -59,12 +59,12 @@
       </div>
       <div>
         <h1>NetFlow Atlas</h1>
-        <span class="subtitle">Multi-Vendor Topology &amp; Packet Flow Analyzer</span>
+        <span class="subtitle hide-narrow">Topology &amp; Flow Analyzer</span>
       </div>
       <span id="modeBadge" class="badge badge-sample">SAMPLE LAB</span>
       <div class="lab-switcher" title="Switch between Sample Lab and your blank custom labs">
         <select id="labSelect" aria-label="Select Lab Workspace"></select>
-        <button id="btnNewLab" type="button" class="lab-btn" title="Create a new blank lab to add your own devices">+ New Lab</button>
+        <button id="btnNewLab" type="button" class="lab-btn" title="Create a new blank lab to add your own devices">+ Lab</button>
         <button id="btnDeleteLab" type="button" class="lab-btn danger hidden" title="Delete current custom lab">🗑</button>
       </div>
     </div>
@@ -72,7 +72,7 @@
     <div class="search-wrap">
       <div class="search-box">
         <span class="search-icon" aria-hidden="true">⌕</span>
-        <input id="globalSearchInput" type="text" placeholder="Search IP, MAC, VLAN, VIP, FQDN (GTM), APM, ASM…" autocomplete="off" />
+        <input id="globalSearchInput" type="text" placeholder="Search IP, MAC, VLAN, VIP, FQDN…" autocomplete="off" />
         <button id="btnClearSearch" class="search-clear hidden" title="Clear search">✕</button>
       </div>
       <div id="searchDropdown" class="search-dropdown hidden"></div>
@@ -83,25 +83,25 @@
         <span id="healthBadgeDot">●</span> <span id="healthBtnLabel">Health</span>
       </button>
       <button id="btnOpenOps" class="btn btn-secondary" title="Snapshots/Drift, What-If, Bulk CSV Audit, FW Audit, Traceroute Diff, HA/L2, Polling, Export & RBAC">
-        🛠 Ops Suite
+        🛠 Ops
       </button>
       <button id="btnOpenAllDevices" class="btn btn-secondary" title="Dedicated dashboard showing all devices grouped by Company Name & Demo lab">
-        📋 All Devices
+        📋 Devices
       </button>
       <button id="btnOpenAddDevice" class="btn btn-accent" title="Dedicated Add Device Dashboard — onboard single/CSV/offline devices or click auto-discovered neighbors">
-        + Add Device
+        + Add
       </button>
       <button id="btnOpenCreds" class="btn btn-primary" title="Manage SSH / REST API credentials and pull live devices">
-        <span class="icon">⚡</span> Devices &amp; Pull
+        ⚡ Pull
       </button>
       <button id="btnOpenImport" class="btn btn-secondary" title="Paste or upload raw CLI/config outputs">
-        <span class="icon">📥</span> Import Config
+        📥 Import
       </button>
       <button id="btnReloadSample" class="btn btn-ghost" title="Load multi-vendor lab topology">
-        Load Sample
+        Sample
       </button>
       <button id="btnClearTrace" class="btn btn-ghost" title="Clear highlighted flow">
-        Clear Trace
+        Clear
       </button>
       <div id="userMenu" class="user-pill hidden">
         <span id="userBadgeText">admin</span>
@@ -192,7 +192,7 @@
           <button class="pill" data-layer="vpn">VPN / SD-WAN</button>
           <button class="pill" data-layer="l2">L2 / VLANs</button>
           <button class="pill" id="btnToggleVips" title="Show/hide floating VIP nodes on diagram">Show VIP Nodes: ON</button>
-          <button class="pill active" id="btnToggleDiscovered" title="Show/hide auto-discovered unmanaged neighbors (LLDP/CDP, Routes, ARP, MAC)">Auto-Discover: ON</button>
+          <button class="pill" id="btnToggleDiscovered" title="Show/hide auto-discovered unmanaged neighbors (LLDP/CDP, Routes, ARP, MAC)">Auto-Discover: OFF</button>
           <button class="pill" id="btnToggleSites" title="Group devices by Site bounding boxes">Group Sites: OFF</button>
         </div>
         <div class="canvas-controls">
@@ -229,6 +229,13 @@
           <marker id="arrowReturn" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
             <path d="M0,1 L6,3.5 L0,6 Z" fill="#38bdf8" />
           </marker>
+          <linearGradient id="cardGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#1b2940" />
+            <stop offset="100%" stop-color="#111a2b" />
+          </linearGradient>
+          <filter id="cardShadow" x="-15%" y="-15%" width="130%" height="145%">
+            <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#020617" flood-opacity="0.55" />
+          </filter>
           <filter id="glowGreen" x="-40%" y="-40%" width="180%" height="180%">
             <feGaussianBlur stdDeviation="3" result="blur" />
             <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
@@ -776,9 +783,9 @@
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="/static/app.js?v=16"></script>
-  <script src="/static/ops.js?v=16"></script>
-  <script src="/static/ops_ext.js?v=16"></script>
-  <script src="/static/auth.js?v=16"></script>
+  <script src="/static/app.js?v=17"></script>
+  <script src="/static/ops.js?v=17"></script>
+  <script src="/static/ops_ext.js?v=17"></script>
+  <script src="/static/auth.js?v=17"></script>
 </body>
 </html>
