@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NetFlow Atlas — Network Topology &amp; Traffic Flow Break Analyzer</title>
-  <link rel="stylesheet" href="/static/styles.css?v=21" />
+  <link rel="stylesheet" href="/static/styles.css?v=22" />
 </head>
 <body>
   <!-- Full-Screen NOC Login Gate -->
@@ -197,6 +197,16 @@
           <button class="pill" id="btnToggleSites" title="Group devices by Site bounding boxes">Group Sites: OFF</button>
         </div>
         <div class="canvas-controls">
+          <button id="btnHardRefresh" class="btn-hard-refresh" title="Live SSH/API hard refresh of every device in the active lab">↻ Hard Refresh</button>
+          <select id="autoRefreshSelect" class="auto-refresh-select" title="Automatically hard-refresh every device on a recurring interval">
+            <option value="0">Auto: OFF</option>
+            <option value="30">Every 30s</option>
+            <option value="60">Every 1m</option>
+            <option value="120">Every 2m</option>
+            <option value="300">Every 5m</option>
+            <option value="900">Every 15m</option>
+            <option value="1800">Every 30m</option>
+          </select>
           <span id="fetchDurationPill" class="fetch-pill" title="Duration to fetch latest topology & health details">⏱ Fetch: —</span>
           <button id="btnZoomIn" class="btn-icon" title="Zoom in">+</button>
           <button id="btnZoomOut" class="btn-icon" title="Zoom out">−</button>
@@ -785,9 +795,9 @@
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="/static/app.js?v=21"></script>
-  <script src="/static/ops.js?v=21"></script>
-  <script src="/static/ops_ext.js?v=21"></script>
-  <script src="/static/auth.js?v=21"></script>
+  <script src="/static/app.js?v=22"></script>
+  <script src="/static/ops.js?v=22"></script>
+  <script src="/static/ops_ext.js?v=22"></script>
+  <script src="/static/auth.js?v=22"></script>
 </body>
 </html>

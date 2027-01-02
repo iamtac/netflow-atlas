@@ -1342,6 +1342,39 @@ a.btn { text-decoration: none; }
 .node-discovered.node-unmapped-gw .disc-title { fill: #d1fae5; font-size: 9.8px; }
 .node-discovered.node-unmapped-gw .disc-src { fill: #6ee7b7; }
 .node-discovered.node-unmapped-gw .disc-sub { fill: #a7f3d0; }
+
+/* Hard Refresh & Auto-Refresh Interval Controls */
+.btn-hard-refresh {
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  color: #6ee7b7;
+  font-size: 10.5px;
+  font-weight: 700;
+  border-radius: 6px;
+  padding: 4px 9px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s, border-color 0.14s;
+}
+.btn-hard-refresh:hover { background: rgba(16, 185, 129, 0.3); border-color: #34d399; color: #ecfdf5; }
+.btn-hard-refresh:disabled { opacity: 0.65; cursor: wait; }
+.auto-refresh-select {
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid var(--border-strong);
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 600;
+  border-radius: 6px;
+  padding: 3px 6px;
+  width: auto;
+  cursor: pointer;
+}
+.auto-refresh-select.active {
+  border-color: #34d399;
+  color: #6ee7b7;
+  background: rgba(6, 78, 59, 0.35);
+}
+.auto-refresh-select option { background: #0f172a; color: #e2e8f0; }
 .company-chip.demo {
   background: rgba(167, 139, 250, 0.16);
   color: #ddd6fe;

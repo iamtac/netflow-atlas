@@ -724,6 +724,85 @@ async def pull_all_credentials() -> Dict[str, Any]:
     return {"total_duration_ms": total_ms, "results": results}
 
 
+@app.post("/api/topology/hard-refresh")
+async def hard_refresh_lab_nodes(lab_id: Optional[str] = None) -> Dict[str, Any]:
+    """Live SSH/API hard refresh of every device in the specified lab (preserving id, lab_id, company & (x, y))."""
+    t_all = time.perf_counter()
+    devices = storage.list_devices(lab_id=lab_id)
+    results: List[Dict[str, Any]] = []
+    refreshed = 0
+    failed = 0
+    skipped = 0
+
+    for dev in devices:
+        dev_lab = dev.lab_id or "sample"
+        match_cid = None
+        fallback_cid = None
+        for cid, rec in vault.list_all().items():
+            same_host = rec.get("hostname", "").lower() == dev.hostname.lower()
+            same_ip = bool(dev.mgmt_ip and rec.get("mgmt_ip") == dev.mgmt_ip)
+            if not (same_host or same_ip):
+                continue
+            if (rec.get("lab_id") or "sample") == dev_lab:
+                match_cid = cid
+                break
+            if fallback_cid is None:
+                fallback_cid = cid
+        match_cid = match_cid or fallback_cid
+        if not match_cid:
+            skipped += 1
+            results.append({"device_id": dev.id, "hostname": dev.hostname, "status": "skipped", "reason": "No saved credentials"})
+            continue
+
+        rec = vault.get(match_cid)
+        t0 = time.perf_counter()
+        try:
+            poll_cfg = dict(rec)
+            poll_cfg["lab_id"] = dev_lab
+            poll_cfg["hostname"] = dev.hostname
+            poll_cfg["company"] = dev.company or poll_cfg.get("company", "Default")
+            fresh = await pull_device(poll_cfg)
+            fresh.id = dev.id
+            fresh.lab_id = dev_lab
+            fresh.x = dev.x
+            fresh.y = dev.y
+            fresh.company = dev.company or fresh.company
+            dur = round((time.perf_counter() - t0) * 1000.0, 1)
+            fresh.last_pull_duration_ms = fresh.last_pull_duration_ms or dur
+            storage.upsert_device(fresh)
+            rec["last_status"] = "success"
+            rec["last_error"] = None
+            rec["last_pulled"] = fresh.last_pulled
+            rec["last_pull_duration_ms"] = fresh.last_pull_duration_ms
+            vault.put(match_cid, rec, persist=bool(rec.get("persist_credentials", True)))
+            refreshed += 1
+            results.append({"device_id": fresh.id, "hostname": fresh.hostname, "status": "success", "duration_ms": fresh.last_pull_duration_ms, "interfaces": len(fresh.interfaces), "routes": len(fresh.routes)})
+        except Exception as exc:
+            dur = round((time.perf_counter() - t0) * 1000.0, 1)
+            rec["last_status"] = "error"
+            rec["last_error"] = str(exc)
+            rec["last_pull_duration_ms"] = dur
+            vault.put(match_cid, rec, persist=bool(rec.get("persist_credentials", True)))
+            failed += 1
+            results.append({"device_id": dev.id, "hostname": dev.hostname, "status": "error", "error": str(exc), "duration_ms": dur})
+
+    total_ms = round((time.perf_counter() - t_all) * 1000.0, 1)
+    if refreshed > 0:
+        ev = storage.save_event("hard_refresh", "info", "TOPOLOGY_CHANGED", lab_id or "all", f"Hard refreshed {refreshed}/{len(devices)} device(s) in {total_ms} ms")
+        await event_hub.broadcast("topology_updated", {"event": ev, "lab_id": lab_id})
+    storage.log_audit("HARD_REFRESH", f"lab={lab_id or 'all'} refreshed={refreshed} failed={failed} skipped={skipped} in {total_ms} ms")
+    return {
+        "status": "ok",
+        "lab_id": lab_id,
+        "total_devices": len(devices),
+        "refreshed_count": refreshed,
+        "failed_count": failed,
+        "skipped_count": skipped,
+        "total_duration_ms": total_ms,
+        "results": results,
+    }
+
+
 _VENDOR_ALIASES: Dict[str, VendorType] = {
     "cisco_ios": VendorType.CISCO_IOS,
     "cisco": VendorType.CISCO_IOS,

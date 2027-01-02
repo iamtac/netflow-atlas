@@ -797,6 +797,16 @@ C       192.168.162.0/24 is directly connected, port1
         self.assertIn("link_roles", topo)
         self.assertIn("hq-pa-edge", topo["link_roles"])
 
+    def test_hard_refresh_endpoint(self) -> None:
+        client = self._authed_client()
+        client.post("/api/topology/load-sample?replace=true")
+        r = client.post("/api/topology/hard-refresh?lab_id=sample")
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(body["status"], "ok")
+        self.assertEqual(body["total_devices"], 9)
+        self.assertEqual(body["refreshed_count"] + body["failed_count"] + body["skipped_count"], 9)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

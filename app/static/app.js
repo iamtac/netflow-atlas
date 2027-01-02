@@ -2515,6 +2515,74 @@ document.getElementById("suppressForm").addEventListener("submit", async (e) => 
   }
 });
 
+// Hard Refresh every node in active lab + configurable auto-refresh interval
+let _hardRefreshing = false;
+let _autoHardRefreshTimer = null;
+
+async function hardRefreshAllNodes(isAuto = false) {
+  if (_hardRefreshing) return;
+  _hardRefreshing = true;
+  const btn = document.getElementById("btnHardRefresh");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "↻ Refreshing…";
+  }
+  try {
+    const res = await api(`/api/topology/hard-refresh?lab_id=${encodeURIComponent(state.activeLabId)}`, { method: "POST" });
+    await loadTopology();
+    if (state.selectedDeviceId) {
+      const cur = (state.topology.devices || []).find((x) => x.id === state.selectedDeviceId);
+      if (cur) renderInspectorBody(cur);
+    }
+    if (!isAuto || res.failed_count > 0 || res.refreshed_count > 0) {
+      const skipTxt = res.skipped_count ? `, ${res.skipped_count} skipped` : "";
+      const failTxt = res.failed_count ? `, ${res.failed_count} failed` : "";
+      toast(
+        `Hard refreshed ${res.refreshed_count}/${res.total_devices} node(s) in ${res.total_duration_ms} ms${skipTxt}${failTxt}`,
+        res.failed_count ? "error" : "success"
+      );
+    }
+  } catch (err) {
+    if (!isAuto) toast(`Hard refresh failed: ${err.message}`, "error");
+  } finally {
+    _hardRefreshing = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "↻ Hard Refresh";
+    }
+  }
+}
+
+function applyAutoHardRefreshInterval(sec) {
+  if (_autoHardRefreshTimer) {
+    clearInterval(_autoHardRefreshTimer);
+    _autoHardRefreshTimer = null;
+  }
+  const sel = document.getElementById("autoRefreshSelect");
+  const n = Math.max(0, parseInt(sec || "0", 10) || 0);
+  localStorage.setItem("netflow_hard_refresh_sec", String(n));
+  if (sel) {
+    sel.value = String(n);
+    sel.classList.toggle("active", n > 0);
+  }
+  if (n > 0) {
+    _autoHardRefreshTimer = setInterval(() => {
+      if (document.hidden || state.draggingNode || state.panning || _hardRefreshing) return;
+      const loginOv = document.getElementById("loginOverlay");
+      if (loginOv && !loginOv.classList.contains("hidden")) return;
+      hardRefreshAllNodes(true);
+    }, n * 1000);
+  }
+}
+
+document.getElementById("btnHardRefresh")?.addEventListener("click", () => hardRefreshAllNodes(false));
+document.getElementById("autoRefreshSelect")?.addEventListener("change", (e) => {
+  const sec = parseInt(e.target.value || "0", 10);
+  applyAutoHardRefreshInterval(sec);
+  toast(sec > 0 ? `Auto hard-refresh enabled (every ${sec >= 60 ? `${sec / 60}m` : `${sec}s`})` : "Auto hard-refresh turned OFF", "info");
+});
+applyAutoHardRefreshInterval(localStorage.getItem("netflow_hard_refresh_sec") || "0");
+
 // Initialization is triggered by auth.js after successful session verification!
 // Keep diagram automatically synced if another tab, CLI poll, or background monitor updates a device.
 setInterval(() => {
