@@ -214,6 +214,7 @@ def discover_unmanaged_neighbors(
         status: str = "up",
     ) -> None:
         node_id = f"disc:{_slug(key)}"
+        is_gw = source_via.startswith("ROUTE") or detail.startswith("Default route") or label.startswith("GW ")
         if node_id not in discovered:
             discovered[node_id] = {
                 "id": node_id,
@@ -228,9 +229,15 @@ def discover_unmanaged_neighbors(
                 "sources": [],
                 "status": status,
                 "is_discovered": True,
+                "is_gateway": is_gw,
+                "is_default_gw": False,
                 "detail": detail,
             }
         rec = discovered[node_id]
+        if is_gw:
+            rec["is_gateway"] = True
+        if "0.0.0.0/0" in detail:
+            rec["is_default_gw"] = True
         if ip and not rec["ip"]:
             rec["ip"] = ip
         if mac and not rec["mac"]:
@@ -326,7 +333,7 @@ def discover_unmanaged_neighbors(
                 ip=nh,
                 edge_type="l3",
                 role_hint="router",
-                detail=f"Next-hop for {rt.prefix} via {rt.protocol.upper()}",
+                detail=f"{'Default route ' if rt.prefix == '0.0.0.0/0' else 'Next-hop for '}{rt.prefix} via {rt.protocol.upper()}",
             )
 
         # 4. ARP Table learned hosts (IP + MAC + OUI vendor!)

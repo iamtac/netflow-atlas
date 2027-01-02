@@ -7,6 +7,7 @@ const state = {
   vendors: [],
   layer: "all",
   showVipNodes: true,
+  showUnmappedGateways: true,
   showDiscovered: false,
   groupBySite: false,
   selectedDeviceId: null,
@@ -240,19 +241,49 @@ function computeVipPositions(devMap) {
   return positions;
 }
 
-// Compute fanned positions for auto-discovered unmanaged ghost nodes around their parent device
+// Compute positions for visible discovered nodes (Unmapped Gateways sit cleanly centered ABOVE pointing devices!)
+function visibleDiscoveredNodes() {
+  return (state.topology.discovered_nodes || []).filter((dn) =>
+    state.showDiscovered || (state.showUnmappedGateways && dn.is_gateway)
+  );
+}
+
 function computeDiscoveredPositions(devMap) {
-  const discNodes = state.topology.discovered_nodes || [];
+  const discNodes = visibleDiscoveredNodes();
+  const positions = new Map();
+  const occupied = [];
+  for (const d of devMap.values()) occupied.push({ x: d.x, y: d.y });
+
+  // 1. Place Unmapped Gateways cleanly centered ABOVE all devices pointing to them
+  const gwNodes = discNodes.filter((dn) => dn.is_gateway);
+  const nonGwNodes = discNodes.filter((dn) => !dn.is_gateway);
+  const gwByIdx = [];
+  gwNodes.forEach((gw) => {
+    const parentEdges = (state.topology.edges || []).filter((e) => e.details && e.details.discovered && e.target === gw.id && devMap.has(e.source));
+    const parents = parentEdges.map((e) => devMap.get(e.source));
+    let px = 460, py = -20;
+    if (parents.length) {
+      px = Math.round(parents.reduce((s, p) => s + p.x, 0) / parents.length);
+      py = Math.round(Math.min(...parents.map((p) => p.y)) - 150);
+    }
+    for (let tries = 0; tries < 14; tries++) {
+      const hit = occupied.some((o) => Math.abs(o.x - px) < 168 && Math.abs(o.y - py) < 88);
+      if (!hit) break;
+      px += (tries % 2 === 0 ? 1 : -1) * (175 + Math.floor(tries / 2) * 30);
+    }
+    occupied.push({ x: px, y: py });
+    positions.set(gw.id, { x: px, y: py });
+    gwByIdx.push(gw.id);
+  });
+
+  // 2. Place remaining auto-discovered neighbors fanned outward around parent device
   const byParent = new Map();
-  for (const dn of discNodes) {
+  for (const dn of nonGwNodes) {
     const edge = (state.topology.edges || []).find((e) => e.details && e.details.discovered && e.target === dn.id);
     if (!edge || !devMap.has(edge.source)) continue;
     if (!byParent.has(edge.source)) byParent.set(edge.source, []);
     byParent.get(edge.source).push(dn);
   }
-  const positions = new Map();
-  const occupied = [];
-  for (const d of devMap.values()) occupied.push({ x: d.x, y: d.y });
 
   for (const [parentId, list] of byParent.entries()) {
     const parent = devMap.get(parentId);
@@ -361,6 +392,12 @@ async function loadTopology() {
   }
   await refreshHealthSummary();
   await loadLabs();
+  const gwBtn = document.getElementById("btnToggleUnmappedGw");
+  if (gwBtn) {
+    const gc = (state.topology.discovered_nodes || []).filter((d) => d.is_gateway).length;
+    gwBtn.classList.toggle("active", state.showUnmappedGateways);
+    gwBtn.textContent = `Unmapped GW${gc ? ` (${gc})` : ""}: ${state.showUnmappedGateways ? "ON" : "OFF"}`;
+  }
   const discBtn = document.getElementById("btnToggleDiscovered");
   if (discBtn) {
     const dc = (state.topology.discovered_nodes || []).length;
@@ -615,6 +652,16 @@ function fitView() {
     minY = Math.min(minY, d.y - NODE_H / 2 - 110);
     maxY = Math.max(maxY, d.y + NODE_H / 2 + 120);
   }
+  const devMap = new Map(devs.map((d) => [d.id, d]));
+  const discPos = visibleDiscoveredNodes().filter((d) => d.is_gateway).length ? computeDiscoveredPositions(devMap) : new Map();
+  for (const dn of visibleDiscoveredNodes().filter((d) => d.is_gateway)) {
+    const p = discPos.get(dn.id);
+    if (!p) continue;
+    minX = Math.min(minX, p.x - 95);
+    maxX = Math.max(maxX, p.x + 95);
+    minY = Math.min(minY, p.y - 60);
+    maxY = Math.max(maxY, p.y + 60);
+  }
   const w = maxX - minX;
   const h = maxY - minY;
   const scale = Math.min(1.05, Math.max(0.45, Math.min(rect.width / w, rect.height / h) * 0.92));
@@ -654,7 +701,9 @@ function renderTopology() {
 
   const devMap = new Map(state.topology.devices.map((d) => [d.id, d]));
   const vipPositions = computeVipPositions(devMap);
-  const discPositions = state.showDiscovered ? computeDiscoveredPositions(devMap) : new Map();
+  const visDisc = visibleDiscoveredNodes();
+  const visDiscIds = new Set(visDisc.map((d) => d.id));
+  const discPositions = visDisc.length ? computeDiscoveredPositions(devMap) : new Map();
   const hl = getConnectedHighlightSet();
   const trace = state.traceResult;
 
@@ -672,7 +721,7 @@ function renderTopology() {
 
   // Group parallel edges between same pair (managed edges only)
   const managedEdges = state.topology.edges.filter((e) => !(e.details && e.details.discovered));
-  const discEdges = state.showDiscovered ? state.topology.edges.filter((e) => e.details && e.details.discovered) : [];
+  const discEdges = visDisc.length ? state.topology.edges.filter((e) => e.details && e.details.discovered && visDiscIds.has(e.target)) : [];
   const pairCounts = new Map();
   const pairIdx = new Map();
   for (const e of managedEdges) {
@@ -765,8 +814,8 @@ function renderTopology() {
     }
   }
 
-  // Draw dashed edges to auto-discovered unmanaged neighbors
-  if (state.showDiscovered && discEdges.length) {
+  // Draw dashed edges to visible unmapped gateways & auto-discovered neighbors
+  if (discEdges.length) {
     for (const e of discEdges) {
       const s = devMap.get(e.source);
       const tPos = discPositions.get(e.target);
@@ -775,7 +824,7 @@ function renderTopology() {
     const labelTxt = e.label || "";
     const dir = e.details && e.details.direction;
     const prefix = dir === "uplink" ? "↑ UPLINK • " : dir === "downlink" ? "↓ DOWNLINK • " : "";
-    const fullLbl = `${prefix}${labelTxt}`;
+    const fullLbl = dir === "uplink" ? `↑ UPLINK${e.source_interface ? ` (${e.source_interface})` : ""}` : `${prefix}${labelTxt}`;
     el("line", {
         x1: s.x, y1: s.y, x2: tPos.x, y2: tPos.y,
         "data-edge": e.id,
@@ -1000,28 +1049,31 @@ function renderTopology() {
     }
   }
 
-  // Draw Auto-Discovered Unmanaged Ghost Nodes
-  if (state.showDiscovered) {
-    const DW = 128, DH = 62;
-    for (const dn of state.topology.discovered_nodes || []) {
+  // Draw Unmapped Gateways (default ON) & Auto-Discovered Ghost Nodes
+  if (visDisc.length) {
+    const DW = 152, DH = 64;
+    for (const dn of visDisc) {
       const pos = discPositions.get(dn.id);
       if (!pos) continue;
+      const isGw = Boolean(dn.is_gateway);
       const dg = el("g", {
-        class: `node-discovered ${dn.status === "down" ? "disc-down" : ""}`,
+        class: `node-discovered ${isGw ? "node-unmapped-gw" : ""} ${dn.status === "down" ? "disc-down" : ""}`,
         transform: `translate(${pos.x}, ${pos.y})`,
         "data-disc": dn.id,
       }, nodesLayer);
-      el("rect", { x: -DW / 2, y: -DH / 2, width: DW, height: DH, rx: 9, class: "disc-card" }, dg);
-      // Small "DISCOVERED" badge pill on top border
-      const pillFill = dn.status === "down" ? "#ef4444" : "#38bdf8";
-      el("rect", { x: -34, y: -DH / 2 - 7, width: 68, height: 13, rx: 6.5, fill: pillFill }, dg);
-      el("text", { x: 0, y: -DH / 2, class: "disc-pill" }, dg).textContent = dn.status === "down" ? "PEER DOWN" : "DISCOVERED";
+      el("rect", { x: -DW / 2, y: -DH / 2, width: DW, height: DH, rx: 10, class: "disc-card" }, dg);
+      // Top status badge pill ("UNMAPPED GW" / "DISCOVERED" / "PEER DOWN")
+      const pillLabel = dn.status === "down" ? "PEER DOWN" : (isGw ? "UNMAPPED GW" : "DISCOVERED");
+      const pillFill = dn.status === "down" ? "#ef4444" : (isGw ? "#10b981" : "#38bdf8");
+      const pillW = isGw ? 84 : 68;
+      el("rect", { x: -pillW / 2, y: -DH / 2 - 7, width: pillW, height: 14, rx: 7, fill: pillFill }, dg);
+      el("text", { x: 0, y: -DH / 2, class: "disc-pill" }, dg).textContent = pillLabel;
 
-      drawDeviceSymbol(dg, dn.role_hint === "router" || dn.role_hint === "switch" ? dn.role_hint : "server", -40, -2);
-      el("text", { x: 10, y: -9, class: "disc-title" }, dg).textContent = String(dn.hostname || "").slice(0, 14);
-      const srcLabel = (dn.sources || []).slice(0, 2).join(" • ");
-      el("text", { x: 10, y: 4, class: "disc-src" }, dg).textContent = srcLabel.slice(0, 18);
-      el("text", { x: 10, y: 17, class: "disc-sub" }, dg).textContent = (dn.ip || dn.mac || dn.vendor_hint || "").slice(0, 17);
+      drawDeviceSymbol(dg, isGw ? "cloud" : (dn.role_hint === "router" || dn.role_hint === "switch" ? dn.role_hint : "server"), -49, -1);
+      el("text", { x: 14, y: -9, class: "disc-title" }, dg).textContent = (isGw ? (dn.ip || dn.hostname) : String(dn.hostname || "")).slice(0, 16);
+      const srcLabel = isGw ? (dn.is_default_gw ? "Default GW (0.0.0.0/0)" : "Unmapped Gateway") : (dn.sources || []).slice(0, 2).join(" • ");
+      el("text", { x: 14, y: 5, class: "disc-src" }, dg).textContent = srcLabel.slice(0, 22);
+      el("text", { x: 14, y: 18, class: "disc-sub" }, dg).textContent = isGw ? "Click to map & add →" : (dn.ip || dn.mac || dn.vendor_hint || "").slice(0, 18);
 
       dg.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -1030,10 +1082,10 @@ function renderTopology() {
       dg.addEventListener("mouseenter", (ev) => {
         const tt = document.getElementById("hoverTooltip");
         tt.innerHTML = `
-          <strong>${esc(dn.hostname)}</strong> <span style="color:#38bdf8">(AUTO-DISCOVERED)</span><br/>
+          <strong>${esc(isGw ? `Unmapped Gateway: ${dn.ip || dn.hostname}` : dn.hostname)}</strong> <span style="color:${isGw ? "#34d399" : "#38bdf8"}">(${isGw ? "NOT IN NETFLOW ATLAS" : "AUTO-DISCOVERED"})</span><br/>
           ${dn.ip ? `IP: <code>${esc(dn.ip)}</code><br/>` : ""}${dn.mac ? `MAC: <code>${esc(dn.mac)}</code><br/>` : ""}${dn.vlan != null ? `VLAN: ${esc(dn.vlan)}<br/>` : ""}Vendor/OUI: ${esc(dn.vendor_hint || "Unknown")}<br/>
           <strong>Learned via:</strong><br/>${(dn.discovered_from || []).map((f) => `• ${esc(f)}`).join("<br/>")}<br/>
-          <span style="color:#34d399;font-weight:700">Click to + Onboard this device →</span>
+          <span style="color:#34d399;font-weight:700">Click to add credentials &amp; map this ${isGw ? "gateway" : "device"} →</span>
         `;
         tt.classList.remove("hidden");
         moveTooltip(ev);
@@ -2023,6 +2075,14 @@ document.querySelectorAll(".layer-pills .pill[data-layer]").forEach((p) => {
 document.getElementById("btnToggleVips").onclick = (e) => {
   state.showVipNodes = !state.showVipNodes;
   e.target.textContent = `Show VIP Nodes: ${state.showVipNodes ? "ON" : "OFF"}`;
+  renderTopology();
+};
+
+document.getElementById("btnToggleUnmappedGw").onclick = (e) => {
+  state.showUnmappedGateways = !state.showUnmappedGateways;
+  const gc = (state.topology.discovered_nodes || []).filter((d) => d.is_gateway).length;
+  e.target.classList.toggle("active", state.showUnmappedGateways);
+  e.target.textContent = `Unmapped GW${gc ? ` (${gc})` : ""}: ${state.showUnmappedGateways ? "ON" : "OFF"}`;
   renderTopology();
 };
 

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NetFlow Atlas — Network Topology &amp; Traffic Flow Break Analyzer</title>
-  <link rel="stylesheet" href="/static/styles.css?v=19" />
+  <link rel="stylesheet" href="/static/styles.css?v=20" />
 </head>
 <body>
   <!-- Full-Screen NOC Login Gate -->
@@ -192,7 +192,8 @@
           <button class="pill" data-layer="vpn">VPN / SD-WAN</button>
           <button class="pill" data-layer="l2">L2 / VLANs</button>
           <button class="pill" id="btnToggleVips" title="Show/hide floating VIP nodes on diagram">Show VIP Nodes: ON</button>
-          <button class="pill" id="btnToggleDiscovered" title="Show/hide auto-discovered unmanaged neighbors (LLDP/CDP, Routes, ARP, MAC)">Auto-Discover: OFF</button>
+          <button class="pill active" id="btnToggleUnmappedGw" title="Always show unmapped gateways (0.0.0.0/0 & route next-hops not yet added to NetFlow Atlas)">Unmapped GW: ON</button>
+          <button class="pill" id="btnToggleDiscovered" title="Show/hide all other auto-discovered neighbors (LLDP/CDP, ARP, MAC)">Auto-Discover: OFF</button>
           <button class="pill" id="btnToggleSites" title="Group devices by Site bounding boxes">Group Sites: OFF</button>
         </div>
         <div class="canvas-controls">
@@ -207,6 +208,7 @@
         <span><i class="dot dot-allow"></i> Forward Allowed</span>
         <span><i class="dot dot-nat"></i> NAT / PBR / LB</span>
         <span><i class="dot dot-vip"></i> VIP (Up)</span>
+        <span><i class="dot dot-gw"></i> Unmapped GW</span>
         <span><i class="dot dot-drop"></i> Break / Dead VIP</span>
         <span><i class="dot dot-return"></i> Return Path</span>
         <span class="muted">Hover/click node to highlight neighbors • Click VIP to see pool</span>
@@ -783,9 +785,9 @@
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="/static/app.js?v=19"></script>
-  <script src="/static/ops.js?v=19"></script>
-  <script src="/static/ops_ext.js?v=19"></script>
-  <script src="/static/auth.js?v=19"></script>
+  <script src="/static/app.js?v=20"></script>
+  <script src="/static/ops.js?v=20"></script>
+  <script src="/static/ops_ext.js?v=20"></script>
+  <script src="/static/auth.js?v=20"></script>
 </body>
 </html>

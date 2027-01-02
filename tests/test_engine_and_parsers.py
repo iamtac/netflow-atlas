@@ -678,7 +678,7 @@ C       192.168.162.0/24 is directly connected, port1
     def test_company_dashboard_and_position_preserved_on_repoll(self) -> None:
         client = self._authed_client()
         client.post("/api/topology/load-sample?replace=true")
-        topo = client.get("/api/topology").json()
+        topo = client.get("/api/topology?lab_id=sample").json()
         # All sample devices are tagged as Demo
         self.assertTrue(all(d.get("company") == "Demo" for d in topo["devices"]))
 
