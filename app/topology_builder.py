@@ -402,3 +402,138 @@ def find_edge_between(
         if {e.source, e.target} == {src_id, dst_id}:
             return e
     return None
+
+
+_TIER_RANK = {
+    "cloud": 5,
+    "router": 4,
+    "firewall": 3,
+    "sdwan": 3,
+    "load_balancer": 2,
+    "switch": 1,
+    "server": 0,
+    "discovered": 0,
+}
+
+_UPLINK_HINTS = ("wan", "outside", "untrust", "internet", "uplink", "isp", "external", "ext")
+_DOWNLINK_HINTS = ("lan", "inside", "trust", "internal", "dmz", "downlink", "server", "fortilink", "user", "vlan")
+
+
+def classify_device_links(
+    devices: List[DeviceRecord],
+    edges: List[TopologyEdge],
+) -> Dict[str, Dict[str, List[Dict[str, Any]]]]:
+    """Classify each device's uplinks (default gateway / WAN / upstream node) and downlinks (connected LAN / downstream node / hosts)."""
+    by_id: Dict[str, DeviceRecord] = {d.id: d for d in devices}
+    ip_owner: Dict[str, DeviceRecord] = {}
+    for d in devices:
+        if d.mgmt_ip:
+            ip_owner[d.mgmt_ip] = d
+        for i in d.interfaces:
+            if i.ip:
+                ip_owner[i.ip] = d
+
+    result: Dict[str, Dict[str, List[Dict[str, Any]]]] = {
+        d.id: {"uplinks": [], "downlinks": [], "peers": []} for d in devices
+    }
+
+    for dev in devices:
+        uplinks = result[dev.id]["uplinks"]
+        downlinks = result[dev.id]["downlinks"]
+        peers = result[dev.id]["peers"]
+        seen_up: Set[Tuple[str, str]] = set()
+        seen_dn: Set[Tuple[str, str]] = set()
+        seen_pr: Set[Tuple[str, str]] = set()
+        uplink_ifs: Set[str] = set()
+
+        def add_up(intf: str, target: str, kind: str, reason: str, target_ip: str = "") -> None:
+            k = (intf or "any", target)
+            if k in seen_up:
+                return
+            seen_up.add(k)
+            if intf:
+                uplink_ifs.add(intf)
+            uplinks.append({"interface": intf or "—", "target": target, "target_ip": target_ip, "kind": kind, "reason": reason})
+
+        def add_dn(intf: str, target: str, kind: str, reason: str, target_ip: str = "") -> None:
+            k = (intf or "any", target)
+            if k in seen_dn or k in seen_up:
+                return
+            seen_dn.add(k)
+            downlinks.append({"interface": intf or "—", "target": target, "target_ip": target_ip, "kind": kind, "reason": reason})
+
+        def add_pr(intf: str, target: str, kind: str, reason: str, target_ip: str = "") -> None:
+            k = (intf or "any", target)
+            if k in seen_pr or k in seen_up or k in seen_dn:
+                return
+            seen_pr.add(k)
+            peers.append({"interface": intf or "—", "target": target, "target_ip": target_ip, "kind": kind, "reason": reason})
+
+        # 1. Default Route (0.0.0.0/0) -> authoritative UPLINK gateway!
+        for rt in dev.routes:
+            if rt.prefix == "0.0.0.0/0" and (rt.next_hop or rt.tunnel_name or rt.interface):
+                nh = rt.next_hop or rt.tunnel_name or rt.interface or "upstream"
+                owner = ip_owner.get(rt.next_hop) if rt.next_hop else None
+                tgt = f"{owner.hostname} ({rt.next_hop})" if owner and owner.id != dev.id else (f"GW {nh}" if rt.next_hop else nh)
+                add_up(rt.interface or "", tgt, "gateway", f"Default route 0.0.0.0/0 ({rt.protocol.upper()})", rt.next_hop or "")
+
+        # 2. Managed Edges (compare tier rank & uplink interface names)
+        my_rank = _TIER_RANK.get(dev.role.value, 2)
+        for e in edges:
+            if e.details.get("discovered"):
+                continue
+            if e.source == dev.id:
+                my_if, peer_id = e.source_interface, e.target
+            elif e.target == dev.id:
+                my_if, peer_id = e.target_interface, e.source
+            else:
+                continue
+            p_dev = by_id.get(peer_id)
+            if not p_dev:
+                continue
+            p_rank = _TIER_RANK.get(p_dev.role.value, 2)
+            if_l = f"{my_if} {(next((i.zone for i in dev.interfaces if i.name == my_if), '') or '')}".lower()
+            if my_if in uplink_ifs or any(h in if_l for h in _UPLINK_HINTS) or p_rank > my_rank:
+                add_up(my_if, p_dev.hostname, "node", f"Upstream {p_dev.role.value.replace('_', ' ')} ({e.label})", p_dev.mgmt_ip)
+                e.details["role_" + dev.id] = "uplink"
+            elif any(h in if_l for h in _DOWNLINK_HINTS) or p_rank < my_rank:
+                add_dn(my_if, p_dev.hostname, "node", f"Downstream {p_dev.role.value.replace('_', ' ')} ({e.label})", p_dev.mgmt_ip)
+                e.details["role_" + dev.id] = "downlink"
+            else:
+                add_pr(my_if, p_dev.hostname, "peer", f"Peer {p_dev.role.value.replace('_', ' ')} ({e.label})", p_dev.mgmt_ip)
+                e.details["role_" + dev.id] = "peer"
+
+        # 3. Connected subnets / interfaces NOT already marked as uplink -> DOWNLINK LAN / node segments
+        for intf in dev.interfaces:
+            if not intf.ip or intf.mask_len is None or intf.name.lower().startswith("loopback"):
+                continue
+            if intf.name in uplink_ifs:
+                continue
+            hint = f"{intf.name} {intf.zone or ''} {intf.description or ''}".lower()
+            try:
+                net_str = str(_iface_network(intf.ip, intf.mask_len))
+            except ValueError:
+                continue
+            if any(h in hint for h in _UPLINK_HINTS) and not any(h in hint for h in _DOWNLINK_HINTS):
+                add_up(intf.name, f"WAN {net_str}", "subnet", f"Uplink/WAN interface ({intf.zone or intf.name})", intf.ip)
+            elif intf.oper_up:
+                add_dn(intf.name, net_str, "subnet", f"Connected LAN/segment ({intf.zone or intf.name})", intf.ip)
+
+        # 4. Discovered ARP/LLDP/BGP edges -> attach as uplink (if default GW/WAN) or downlink node
+        for e in edges:
+            if not e.details.get("discovered") or e.source != dev.id:
+                continue
+            ip_d = str(e.details.get("ip") or "")
+            src_via = str(e.details.get("source_via") or "DISCOVERED")
+            if e.source_interface in uplink_ifs or any(u["target_ip"] == ip_d and ip_d for u in uplinks):
+                e.details["direction"] = "uplink"
+            elif src_via.startswith("ROUTE") and ip_d:
+                add_up(e.source_interface, f"GW {ip_d}", "gateway", f"Next-hop via {src_via}", ip_d)
+                e.details["direction"] = "uplink"
+            else:
+                e.details["direction"] = "downlink"
+                if e.source_interface and not any(d["target_ip"] == ip_d and ip_d for d in downlinks):
+                    label_t = ip_d or e.target.replace("disc:", "")
+                    add_dn(e.source_interface, label_t, "node", f"Connected node via {src_via}", ip_d)
+
+    return result

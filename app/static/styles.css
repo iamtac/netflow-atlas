@@ -1296,6 +1296,35 @@ a.btn { text-decoration: none; }
   gap: 8px;
   margin-top: 14px;
 }
+
+/* Uplink / Downlink / Peer Classification */
+.edge-uplink { stroke: rgba(16, 185, 129, 0.72) !important; stroke-width: 2 !important; stroke-dasharray: 5 3; }
+.edge-label.lbl-up { fill: #6ee7b7; font-weight: 700; }
+.link-roles-box {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 9px 10px;
+  margin-bottom: 10px;
+}
+.lr-section { margin-bottom: 7px; }
+.lr-section:last-child { margin-bottom: 0; }
+.lr-head { font-size: 9.8px; font-weight: 800; letter-spacing: 0.05em; margin-bottom: 4px; }
+.lr-head.up { color: #6ee7b7; }
+.lr-head.down { color: #7dd3fc; }
+.lr-head.peer { color: #c4b5fd; }
+.lr-row { font-size: 10.6px; line-height: 1.5; margin-bottom: 2px; color: var(--text); }
+.lr-pill {
+  display: inline-block;
+  font-size: 8.2px;
+  font-weight: 800;
+  padding: 0 5px;
+  border-radius: 4px;
+  margin-right: 3px;
+}
+.lr-pill.up { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.45); }
+.lr-pill.down { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.4); }
+.lr-pill.peer { background: rgba(167, 139, 250, 0.18); color: #c4b5fd; border: 1px solid rgba(167, 139, 250, 0.4); }
 .company-chip.demo {
   background: rgba(167, 139, 250, 0.16);
   color: #ddd6fe;

@@ -11,7 +11,7 @@ from app.main import app
 from app.models import TraceRequest, VendorType
 from app.parsers.registry import get_adapter
 from app.sample_topology import build_sample_topology
-from app.topology_builder import build_topology, discover_unmanaged_neighbors
+from app.topology_builder import build_topology, classify_device_links, discover_unmanaged_neighbors
 from app.trace_engine import run_trace
 
 
@@ -771,6 +771,31 @@ C       192.168.162.0/24 is directly connected, port1
             self.assertEqual(devs[0]["y"], 310)
         finally:
             client.delete(f"/api/labs/{lid}")
+
+    def test_uplink_downlink_classification(self) -> None:
+        fgt = get_adapter(VendorType.FORTINET).parse(
+            "FGT-EDGE",
+            {
+                "interfaces_phys": "==[port1]\n ip: 192.168.162.154 255.255.255.0\n status: up\n==[port2]\n ip: 10.0.0.1 255.255.255.0\n status: up\n==[fortilink]\n ip: 10.255.1.1 255.255.255.0\n status: up\n",
+                "routes": "S* 0.0.0.0/0 [5/0] via 192.168.162.2, port1\nC 10.0.0.0/24 is directly connected, port2\nC 192.168.162.0/24 is directly connected, port1\n",
+                "arp": "192.168.162.2 0 00:50:56:e8:c4:9d port1\n192.168.162.1 0 00:50:56:c0:00:08 port1\n",
+            },
+            mgmt_ip="192.168.162.154",
+        )
+        edges, _ = build_topology([fgt])
+        _, disc_edges = discover_unmanaged_neighbors([fgt], edges)
+        roles = classify_device_links([fgt], edges + disc_edges)
+        f_roles = roles[fgt.id]
+        self.assertTrue(any(u["interface"] == "port1" and "192.168.162.2" in u["target"] for u in f_roles["uplinks"]))
+        dn_ifs = {d["interface"] for d in f_roles["downlinks"]}
+        self.assertIn("port2", dn_ifs)
+        self.assertIn("fortilink", dn_ifs)
+        # Ensure API exposes link_roles
+        client = self._authed_client()
+        client.post("/api/topology/load-sample?replace=true")
+        topo = client.get("/api/topology?lab_id=sample").json()
+        self.assertIn("link_roles", topo)
+        self.assertIn("hq-pa-edge", topo["link_roles"])
 
 
 if __name__ == "__main__":

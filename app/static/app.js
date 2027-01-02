@@ -772,18 +772,22 @@ function renderTopology() {
       const tPos = discPositions.get(e.target);
       if (!s || !tPos) continue;
       const dimmed = hl.active && !hl.devs.has(e.source);
-      el("line", {
+    const labelTxt = e.label || "";
+    const dir = e.details && e.details.direction;
+    const prefix = dir === "uplink" ? "↑ UPLINK • " : dir === "downlink" ? "↓ DOWNLINK • " : "";
+    const fullLbl = `${prefix}${labelTxt}`;
+    el("line", {
         x1: s.x, y1: s.y, x2: tPos.x, y2: tPos.y,
         "data-edge": e.id,
         "data-disc-src": e.source,
-        class: `edge-line edge-discovered ${dimmed ? "edge-dimmed" : ""}`,
+        class: `edge-line edge-discovered ${dir === "uplink" ? "edge-uplink" : ""} ${dimmed ? "edge-dimmed" : ""}`,
       }, edgesLayer);
-      if (!dimmed && e.label) {
+      if (!dimmed && fullLbl) {
         const lx = (s.x + tPos.x) / 2;
         const ly = (s.y + tPos.y) / 2;
-        const bw = Math.max(40, e.label.length * 4.8 + 8);
-        el("rect", { x: lx - bw / 2, y: ly - 7, width: bw, height: 13, rx: 3, class: "edge-label-bg" }, edgesLayer);
-        el("text", { x: lx, y: ly, class: "edge-label", "font-size": "8" }, edgesLayer).textContent = e.label.slice(0, 22);
+        const bw = Math.max(48, Math.min(180, fullLbl.length * 4.8 + 10));
+        el("rect", { x: lx - bw / 2, y: ly - 7, width: bw, height: 14, rx: 3, class: "edge-label-bg" }, edgesLayer);
+        el("text", { x: lx, y: ly, class: `edge-label ${dir === "uplink" ? "lbl-up" : ""}`, "font-size": "7.8" }, edgesLayer).textContent = fullLbl.slice(0, 30);
       }
     }
   }
@@ -844,9 +848,19 @@ function renderTopology() {
 
     el("rect", { x: -NODE_W / 2, y: -NODE_H / 2, width: NODE_W, height: NODE_H, rx: 12, class: "node-card" }, g);
     el("rect", { x: -NODE_W / 2 + 12, y: -NODE_H / 2 + 1.5, width: NODE_W - 24, height: 3, rx: 1.5, fill: roleColor(d.role), opacity: 0.95 }, g);
-    // Crisp live status dot (top-right inside card)
+    // Subtle ↑U ↓D link-role indicator chip on card bottom-right
+    const lr = (state.topology.link_roles && state.topology.link_roles[d.id]) || null;
+    if (lr && (lr.uplinks.length || lr.downlinks.length)) {
+      const tag = `${lr.uplinks.length ? `↑${lr.uplinks.length}` : ""}${lr.uplinks.length && lr.downlinks.length ? " " : ""}${lr.downlinks.length ? `↓${lr.downlinks.length}` : ""}`;
+      const tw = Math.max(28, tag.length * 5.2 + 8);
+      const lg = el("g", { transform: `translate(${NODE_W / 2 - tw / 2 - 5}, ${-NODE_H / 2 + 12})` }, g);
+      el("rect", { x: -tw / 2, y: -6.5, width: tw, height: 12, rx: 6, fill: "rgba(15,23,42,0.85)", stroke: "rgba(56,189,248,0.4)", "stroke-width": 0.9 }, lg);
+      el("text", { x: 0, y: 0.5, fill: "#bae6fd", "font-size": "7.2", "font-weight": "700", "text-anchor": "middle", "dominant-baseline": "middle" }, lg).textContent = tag;
+    }
+
+    // Crisp live status dot (top-left inside card)
     el("circle", {
-      cx: NODE_W / 2 - 11, cy: -NODE_H / 2 + 12, r: 3.4,
+      cx: -NODE_W / 2 + 10, cy: -NODE_H / 2 + 12, r: 3.4,
       fill: (d.status === "offline" || d.status === "down") ? "#ef4444" : (hasCritInc ? "#ef4444" : hasWarnInc ? "#f59e0b" : "#10b981"),
     }, g);
 
@@ -1081,12 +1095,19 @@ function showTooltip(ev, d) {
     ? `<div style="margin-top:5px;padding-top:4px;border-top:1px solid rgba(239,68,68,0.4);color:#fca5a5">${incs.map((i) => `<strong>${esc(i.badge)}:</strong> ${esc(i.reason)}`).join("<br/>")}</div>`
     : "";
   const durLine = d.last_pull_duration_ms != null ? ` • Pull: ${d.last_pull_duration_ms} ms` : "";
+  const lr = (state.topology.link_roles && state.topology.link_roles[d.id]) || { uplinks: [], downlinks: [], peers: [] };
+  const upLine = lr.uplinks.length
+    ? `<div style="margin-top:4px;color:#6ee7b7"><strong>↑ Uplinks:</strong> ${lr.uplinks.slice(0, 3).map((u) => `${esc(u.interface)}→${esc(u.target)}`).join(", ")}</div>`
+    : "";
+  const dnLine = lr.downlinks.length
+    ? `<div style="margin-top:2px;color:#7dd3fc"><strong>↓ Downlinks:</strong> ${lr.downlinks.slice(0, 3).map((x) => `${esc(x.interface)}→${esc(x.target)}`).join(", ")}</div>`
+    : "";
   tt.innerHTML = `
     <strong>${esc(d.hostname)}</strong> <span class="muted">(${esc(vendorLabel(d.vendor))})</span><br/>
     <span class="muted">${esc(d.company || "Default")} • ${esc(d.model || d.role)} • ${esc(d.site)}${durLine}</span><br/>
     Interfaces: ${d.interfaces.length} • Routes: ${d.routes.length} • Policies: ${d.policies.length}<br/>
     NAT: ${d.nat_rules.length} • PBR: ${d.pbr_rules.length} • VIPs: ${vips.length} • VPN: ${d.vpn_tunnels.length}<br/>
-    ARP: ${d.arp_table.length} • MACs: ${d.mac_table.length} • VLANs: ${d.vlans.length}${d.f5_modules && d.f5_modules.length ? `<br/><strong>F5 Modules:</strong> ${d.f5_modules.join(" • ")}` : ""}${incHtml}
+    ARP: ${d.arp_table.length} • MACs: ${d.mac_table.length} • VLANs: ${d.vlans.length}${d.f5_modules && d.f5_modules.length ? `<br/><strong>F5 Modules:</strong> ${d.f5_modules.join(" • ")}` : ""}${upLine}${dnLine}${incHtml}
   `;
   tt.classList.remove("hidden");
   moveTooltip(ev);
@@ -1375,7 +1396,28 @@ function renderInspectorBody(d) {
   const body = document.getElementById("inspBody");
   const tab = state.inspectorTab;
   if (tab === "interfaces") {
-    body.innerHTML = table(["Name", "IP/Mask", "VRF", "Zone", "VLAN/State"],
+    const lr = (state.topology.link_roles && state.topology.link_roles[d.id]) || { uplinks: [], downlinks: [], peers: [] };
+    let roleHtml = "";
+    if (lr.uplinks.length || lr.downlinks.length || lr.peers.length) {
+      roleHtml += `<div class="link-roles-box">`;
+      if (lr.uplinks.length) {
+        roleHtml += `<div class="lr-section"><div class="lr-head up">↑ UPLINKS (Gateway / WAN / Upstream)</div>` +
+          lr.uplinks.map((u) => `<div class="lr-row"><span class="lr-pill up">UPLINK</span> <strong>${esc(u.interface)}</strong> → <code>${esc(u.target)}</code> <span class="muted">• ${esc(u.reason)}</span></div>`).join("") +
+          `</div>`;
+      }
+      if (lr.downlinks.length) {
+        roleHtml += `<div class="lr-section"><div class="lr-head down">↓ DOWNLINKS (LAN / Connected Nodes)</div>` +
+          lr.downlinks.map((x) => `<div class="lr-row"><span class="lr-pill down">DOWNLINK</span> <strong>${esc(x.interface)}</strong> → <code>${esc(x.target)}</code> <span class="muted">• ${esc(x.reason)}</span></div>`).join("") +
+          `</div>`;
+      }
+      if (lr.peers.length) {
+        roleHtml += `<div class="lr-section"><div class="lr-head peer">⇄ PEER LINKS</div>` +
+          lr.peers.map((p) => `<div class="lr-row"><span class="lr-pill peer">PEER</span> <strong>${esc(p.interface)}</strong> ↔ <code>${esc(p.target)}</code> <span class="muted">• ${esc(p.reason)}</span></div>`).join("") +
+          `</div>`;
+      }
+      roleHtml += `</div>`;
+    }
+    body.innerHTML = roleHtml + table(["Name", "IP/Mask", "VRF", "Zone", "VLAN/State"],
       d.interfaces.map((i) => [i.name, i.ip ? `${i.ip}/${i.mask_len}` : "—", i.vrf, i.zone || "—", `${i.is_trunk ? "Trunk" : (i.vlan ? `V${i.vlan}` : "")} ${i.oper_up ? "UP" : "DOWN"}`]));
   } else if (tab === "routes") {
     let h = table(["Prefix", "Next-Hop / Tunnel", "Interface", "Proto", "AD"],

@@ -67,7 +67,7 @@ from app.models import (
 from app.parsers.registry import get_adapter, list_vendors
 from app.sample_topology import build_sample_topology
 from app.storage import AppStorage
-from app.topology_builder import build_topology, discover_unmanaged_neighbors
+from app.topology_builder import build_topology, classify_device_links, discover_unmanaged_neighbors
 from app.trace_engine import run_trace
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -273,14 +273,17 @@ def get_topology(lab_id: Optional[str] = None) -> TopologyResponse:
     devices = storage.list_devices(lab_id=lab_id)
     edges, subnets = build_topology(devices)
     disc_nodes, disc_edges = discover_unmanaged_neighbors(devices, edges)
+    all_edges = edges + disc_edges
+    link_roles = classify_device_links(devices, all_edges)
     vips = extract_vips(devices)
     has_sample = any(d.source_type == "sample" for d in devices)
     has_live = any(d.source_type in ("live_ssh", "live_api") for d in devices)
     mode = "mixed" if (has_sample and has_live) else ("live" if has_live else ("sample" if has_sample else "empty"))
     return TopologyResponse(
         devices=devices,
-        edges=edges + disc_edges,
+        edges=all_edges,
         discovered_nodes=disc_nodes,
+        link_roles=link_roles,
         subnets=subnets,
         vips=vips,
         scenarios=_SAMPLE_SCENARIOS if has_sample else [],

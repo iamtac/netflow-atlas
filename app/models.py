@@ -426,6 +426,7 @@ class TopologyResponse(BaseModel):
     devices: List[DeviceRecord]
     edges: List[TopologyEdge]
     discovered_nodes: List[Dict[str, Any]] = Field(default_factory=list)
+    link_roles: Dict[str, Dict[str, List[Dict[str, Any]]]] = Field(default_factory=dict)
     subnets: List[Dict[str, Any]] = Field(default_factory=list)
     vips: List[Dict[str, Any]] = Field(default_factory=list)
     scenarios: List[Dict[str, Any]] = Field(default_factory=list)
