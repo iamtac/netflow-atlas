@@ -522,8 +522,26 @@ def import_offline(req: OfflineImportRequest) -> DeviceRecord:
 
 # --- Encrypted Credential Vault & Live Pulling ---
 
+def _deduplicate_vault_creds() -> int:
+    """Remove duplicate saved credentials sharing (lab_id, mgmt_ip/hostname), keeping the most recent."""
+    all_creds = list(vault.list_all().items())
+    seen: Dict[tuple, str] = {}
+    removed = 0
+    for cid, rec in all_creds:
+        lab = (rec.get("lab_id") or "sample").strip()
+        ip_s = str(rec.get("mgmt_ip") or "").strip()
+        host_l = str(rec.get("hostname") or "").strip().lower()
+        key = (lab, ip_s if ip_s else f"host:{host_l}")
+        if key in seen:
+            vault.delete(seen[key])
+            removed += 1
+        seen[key] = cid
+    return removed
+
+
 @app.get("/api/credentials", response_model=List[CredentialProfilePublic])
 def list_credentials() -> List[CredentialProfilePublic]:
+    _deduplicate_vault_creds()
     all_creds = vault.list_all()
     return [_to_public_cred(cid, rec) for cid, rec in all_creds.items()]
 
@@ -608,23 +626,60 @@ async def pull_single_credential(cred_id: str) -> Dict[str, Any]:
 
 @app.post("/api/devices/{device_id}/poll")
 async def poll_device_by_id(device_id: str) -> Dict[str, Any]:
-    """Poll a single topology device immediately by matching its saved credential profile."""
+    """Poll a single topology device immediately by matching its saved credential profile (same lab first!)."""
     dev = storage.get_device(device_id)
     if not dev:
         raise HTTPException(status_code=404, detail="Device not found.")
+    dev_lab = dev.lab_id or "sample"
     match_cid = None
+    fallback_cid = None
     for cid, rec in vault.list_all().items():
-        if rec.get("hostname", "").lower() == dev.hostname.lower() or (
-            dev.mgmt_ip and rec.get("mgmt_ip") == dev.mgmt_ip
-        ):
+        same_host = rec.get("hostname", "").lower() == dev.hostname.lower()
+        same_ip = bool(dev.mgmt_ip and rec.get("mgmt_ip") == dev.mgmt_ip)
+        if not (same_host or same_ip):
+            continue
+        if (rec.get("lab_id") or "sample") == dev_lab:
             match_cid = cid
             break
+        if fallback_cid is None:
+            fallback_cid = cid
+    match_cid = match_cid or fallback_cid
     if not match_cid:
         raise HTTPException(
             status_code=404,
             detail=f"No live credentials saved for '{dev.hostname}'. Add it under Devices & Pull first.",
         )
-    return await pull_single_credential(match_cid)
+    # Keep device pinned inside its own lab & preserve its dragged position!
+    rec = vault.get(match_cid)
+    t0 = time.perf_counter()
+    try:
+        poll_cfg = dict(rec)
+        poll_cfg["lab_id"] = dev_lab
+        poll_cfg["hostname"] = dev.hostname
+        poll_cfg["company"] = dev.company or poll_cfg.get("company", "Default")
+        fresh = await pull_device(poll_cfg)
+        fresh.id = dev.id
+        fresh.lab_id = dev_lab
+        fresh.x = dev.x
+        fresh.y = dev.y
+        fresh.company = dev.company or fresh.company
+        dur = round((time.perf_counter() - t0) * 1000.0, 1)
+        fresh.last_pull_duration_ms = fresh.last_pull_duration_ms or dur
+        storage.upsert_device(fresh)
+        rec["last_status"] = "success"
+        rec["last_error"] = None
+        rec["last_pulled"] = fresh.last_pulled
+        rec["last_pull_duration_ms"] = fresh.last_pull_duration_ms
+        vault.put(match_cid, rec, persist=bool(rec.get("persist_credentials", True)))
+        storage.log_audit("LIVE_PULL", f"Polled {fresh.hostname} (lab={dev_lab}) in {fresh.last_pull_duration_ms} ms")
+        return {"status": "success", "duration_ms": fresh.last_pull_duration_ms, "device": fresh.model_dump()}
+    except Exception as exc:
+        dur = round((time.perf_counter() - t0) * 1000.0, 1)
+        rec["last_status"] = "error"
+        rec["last_error"] = str(exc)
+        rec["last_pull_duration_ms"] = dur
+        vault.put(match_cid, rec, persist=bool(rec.get("persist_credentials", True)))
+        raise HTTPException(status_code=502, detail=f"{exc} (after {dur} ms)")
 
 
 @app.post("/api/credentials/pull-all")

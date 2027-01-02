@@ -331,6 +331,15 @@ class CiscoIosAdapter(VendorAdapter):
                 )
             )
 
+        # Deduplicate identical routes parsed from both running-config and 'show ip route'
+        dedup_routes: List[RouteEntry] = []
+        seen_rt = set()
+        for rt in routes:
+            rk = (rt.vrf, rt.prefix, rt.next_hop or "", rt.interface or "", rt.protocol)
+            if rk not in seen_rt:
+                seen_rt.add(rk)
+                dedup_routes.append(rt)
+
         return DeviceRecord(
             id=dev_id,
             hostname=hostname,
@@ -341,7 +350,7 @@ class CiscoIosAdapter(VendorAdapter):
             source_type=source_type,
             interfaces=list(interfaces.values()),
             vrfs=list(vrfs.values()) or [VrfInfo(name="default")],
-            routes=routes,
+            routes=dedup_routes,
             pbr_rules=pbr_rules,
             policies=policies,
             arp_table=arp_table,
