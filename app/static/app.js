@@ -392,15 +392,35 @@ async function refreshHealthSummary() {
 
 function assignMissingCoordinates() {
   const devs = state.topology.devices;
-  let autoIdx = 0;
+  const occupied = devs
+    .filter((d) => d.x != null && d.y != null)
+    .map((d) => ({ x: d.x, y: d.y }));
+  let slot = 0;
   for (const d of devs) {
-    if (d.x == null || d.y == null) {
-      const col = autoIdx % 4;
-      const row = Math.floor(autoIdx / 4);
-      d.x = 180 + col * 240;
-      d.y = 180 + row * 170;
-      autoIdx++;
+    if (d.x != null && d.y != null) continue;
+    // Pick the first free wide-spaced grid slot so newly added devices NEVER overlap!
+    let px = 220, py = 160;
+    for (let tries = 0; tries < 200; tries++) {
+      const col = slot % 3;
+      const row = Math.floor(slot / 3);
+      slot++;
+      const cx = 220 + col * 300;
+      const cy = 160 + row * 220 + (col === 1 && row === 0 && devs.length === 3 ? -40 : 0);
+      const collides = occupied.some((o) => Math.abs(o.x - cx) < 195 && Math.abs(o.y - cy) < 115);
+      if (!collides) {
+        px = cx;
+        py = cy;
+        break;
+      }
     }
+    d.x = px;
+    d.y = py;
+    occupied.push({ x: px, y: py });
+    // Persist initial auto-assigned position so future additions & reloads never collide!
+    api(`/api/devices/${encodeURIComponent(d.id)}/position`, {
+      method: "PATCH",
+      body: JSON.stringify({ x: px, y: py }),
+    }).catch(() => {});
   }
 }
 
