@@ -441,7 +441,7 @@ def load_sample_topology(replace: bool = False, lab_id: Optional[str] = None) ->
     if not storage.get_lab(target_lab):
         storage.create_lab(target_lab, name="Sample Lab (Demo)", company="Demo", description="Built-in 9-device multi-vendor lab", is_sample=(target_lab == "sample"))
     if replace:
-        storage.clear_devices(lab_id=target_lab if lab_id else None)
+        storage.clear_devices(lab_id=target_lab)
     devs, scenarios = build_sample_topology()
     for d in devs:
         d.lab_id = target_lab
