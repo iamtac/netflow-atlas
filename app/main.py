@@ -269,6 +269,7 @@ def delete_lab(lab_id: str) -> Dict[str, Any]:
 
 @app.get("/api/topology", response_model=TopologyResponse)
 def get_topology(lab_id: Optional[str] = None) -> TopologyResponse:
+    storage.deduplicate_devices(lab_id=lab_id)
     devices = storage.list_devices(lab_id=lab_id)
     edges, subnets = build_topology(devices)
     disc_nodes, disc_edges = discover_unmanaged_neighbors(devices, edges)
@@ -493,6 +494,12 @@ def delete_device(device_id: str) -> Dict[str, str]:
     return {"status": "deleted"}
 
 
+@app.post("/api/devices/deduplicate")
+def deduplicate_devices_endpoint(lab_id: Optional[str] = None) -> Dict[str, Any]:
+    removed = storage.deduplicate_devices(lab_id=lab_id)
+    return {"status": "ok", "removed_duplicates": removed}
+
+
 @app.post("/api/devices/import-offline", response_model=DeviceRecord)
 def import_offline(req: OfflineImportRequest) -> DeviceRecord:
     adapter = get_adapter(req.vendor)
@@ -518,15 +525,37 @@ def list_credentials() -> List[CredentialProfilePublic]:
     return [_to_public_cred(cid, rec) for cid, rec in all_creds.items()]
 
 
+def _find_matching_cred_id(hostname: str, mgmt_ip: str, lab_id: str = "sample") -> Optional[str]:
+    h_l = (hostname or "").strip().lower()
+    ip_s = (mgmt_ip or "").strip()
+    lab = (lab_id or "sample").strip()
+    for cid, rec in vault.list_all().items():
+        if (rec.get("lab_id") or "sample") != lab:
+            continue
+        if ip_s and str(rec.get("mgmt_ip") or "").strip() == ip_s:
+            return cid
+        if h_l and str(rec.get("hostname") or "").strip().lower() == h_l:
+            return cid
+    return None
+
+
 @app.post("/api/credentials", response_model=CredentialProfilePublic)
 def add_credential(body: CredentialProfileInput) -> CredentialProfilePublic:
-    cred_id = str(uuid.uuid4())[:8]
+    existing_id = _find_matching_cred_id(body.hostname, body.mgmt_ip, body.lab_id)
+    cred_id = existing_id or str(uuid.uuid4())[:8]
+    prev = vault.get(existing_id) if existing_id else None
     record = body.model_dump()
     record["vendor"] = body.vendor.value
     record["role"] = body.role.value
-    record["last_status"] = "never"
-    record["last_error"] = None
-    record["last_pulled"] = None
+    record["last_status"] = prev.get("last_status", "never") if prev else "never"
+    record["last_error"] = prev.get("last_error") if prev else None
+    record["last_pulled"] = prev.get("last_pulled") if prev else None
+    record["last_pull_duration_ms"] = prev.get("last_pull_duration_ms") if prev else None
+    # Preserve secrets when updating metadata without re-entering password/token
+    if prev:
+        for secret_key in ("password", "enable_secret", "api_token"):
+            if not record.get(secret_key) and prev.get(secret_key):
+                record[secret_key] = prev[secret_key]
     vault.put(cred_id, record, persist=body.persist_credentials)
     return _to_public_cred(cred_id, record)
 
@@ -805,14 +834,15 @@ async def import_credentials_csv(
             raw_intv = f"{row['interval_minutes']}m"
         poll_interval_sec = _parse_interval_sec(raw_intv, default=300)
 
-        cred_id = str(uuid.uuid4())[:8]
+        lab_val = row.get("lab_id") or row.get("lab") or lab_id or "sample"
+        cred_id = _find_matching_cred_id(hostname, mgmt_ip, lab_val) or str(uuid.uuid4())[:8]
         record: Dict[str, Any] = {
             "hostname": hostname,
             "mgmt_ip": mgmt_ip,
             "vendor": vendor.value,
             "role": role.value,
             "company": row.get("company") or row.get("org") or row.get("customer") or "Default",
-            "lab_id": row.get("lab_id") or row.get("lab") or lab_id or "sample",
+            "lab_id": lab_val,
             "site": row.get("site") or "Main",
             "transport": transport,
             "port": port,

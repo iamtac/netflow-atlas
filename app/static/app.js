@@ -191,7 +191,6 @@ function getConnectedHighlightSet() {
   if (focusDev) {
     devs.add(focusDev);
     for (const e of state.topology.edges) {
-      if (e.details && e.details.discovered) continue;
       if (e.source === focusDev || e.target === focusDev) {
         edges.add(e.id);
         devs.add(e.source);
@@ -272,15 +271,17 @@ function computeDiscoveredPositions(devMap) {
       const inRing = Math.min(6, list.length - ring * 6);
       const spread = Math.min(Math.PI * 1.45, Math.max(0.7, (inRing - 1) * 0.44));
       const angle = baseAngle + (inRing > 1 ? (slot - (inRing - 1) / 2) * (spread / (inRing - 1)) : 0);
-      const radius = 152 + ring * 92;
+      const radius = 178 + ring * 98;
       let px = Math.round(parent.x + Math.cos(angle) * radius);
       let py = Math.round(parent.y + Math.sin(angle) * radius);
-      // Light nudge if overlapping another node
-      for (let tries = 0; tries < 8; tries++) {
-        const hit = occupied.some((o) => Math.abs(o.x - px) < 126 && Math.abs(o.y - py) < 62);
+      // Avoid overlapping managed nodes, VIPs, or already-placed ghost nodes
+      for (let tries = 0; tries < 14; tries++) {
+        const hit = occupied.some((o) => Math.abs(o.x - px) < 144 && Math.abs(o.y - py) < 82);
         if (!hit) break;
-        py += (tries % 2 === 0 ? 1 : -1) * (36 + tries * 14);
-        px += (tries % 2 === 0 ? 18 : -18);
+        const nudgeAngle = angle + (tries % 2 === 0 ? 1 : -1) * 0.28 * Math.ceil(tries / 2);
+        const nudgeR = radius + Math.floor(tries / 3) * 32;
+        px = Math.round(parent.x + Math.cos(nudgeAngle) * nudgeR);
+        py = Math.round(parent.y + Math.sin(nudgeAngle) * nudgeR);
       }
       occupied.push({ x: px, y: py });
       positions.set(dn.id, { x: px, y: py });
@@ -682,7 +683,11 @@ function renderTopology() {
     const dPath = offset === 0 ? `M${s.x},${s.y} L${t.x},${t.y}` : `M${s.x},${s.y} Q${cx},${cy} ${t.x},${t.y}`;
     const line = el(
       "path",
-      { d: dPath, class: `edge-line edge-${e.edge_type} ${dimmed ? "edge-dimmed" : ""} ${isHlEdge ? "edge-connected-hl" : ""}` },
+      {
+        d: dPath,
+        "data-edge": e.id,
+        class: `edge-line edge-${e.edge_type} ${dimmed ? "edge-dimmed" : ""} ${isHlEdge ? "edge-connected-hl" : ""}`,
+      },
       edgesLayer
     );
     if (e.status === "down") {
@@ -743,6 +748,8 @@ function renderTopology() {
       const dimmed = hl.active && !hl.devs.has(e.source);
       el("line", {
         x1: s.x, y1: s.y, x2: tPos.x, y2: tPos.y,
+        "data-edge": e.id,
+        "data-disc-src": e.source,
         class: `edge-line edge-discovered ${dimmed ? "edge-dimmed" : ""}`,
       }, edgesLayer);
       if (!dimmed && e.label) {
@@ -839,19 +846,20 @@ function renderTopology() {
       });
     }
 
-    // Persistent Incident Badge (stays highlighted until recovered!)
+    // Persistent Incident Badge (positioned cleanly above top-right border — never covers router icon!)
     if (devInc.length > 0) {
       const topInc = devInc.find((i) => i.severity === "critical") || devInc[0];
       const labelTxt = devInc.length > 1 ? `${topInc.badge} +${devInc.length - 1}` : topInc.badge;
       const bw = Math.max(66, labelTxt.length * 5.6 + 12);
-      const nb = el("g", { class: hasCritInc ? "break-badge" : "", transform: `translate(${NODE_W / 2 - bw / 2 + 8}, ${-NODE_H / 2 - 4})` }, g);
+      const nb = el("g", { transform: `translate(${NODE_W / 2 - bw / 2 + 8}, ${-NODE_H / 2 - 14})` }, g);
+      const inner = el("g", { class: hasCritInc ? "break-badge" : "" }, nb);
       el("rect", {
-        x: -bw / 2, y: -11, width: bw, height: 19, rx: 9.5,
+        x: -bw / 2, y: -9, width: bw, height: 17, rx: 8.5,
         fill: hasCritInc ? "#b91c1c" : "#f59e0b",
         stroke: hasCritInc ? "#fecaca" : "#fef3c7",
         "stroke-width": 1.2,
-      }, nb);
-      el("text", { x: 0, y: 2.5, fill: hasCritInc ? "#ffffff" : "#0f172a", "font-size": "8.4", "font-weight": "800", "text-anchor": "middle" }, nb).textContent = labelTxt;
+      }, inner);
+      el("text", { x: 0, y: 2.8, fill: hasCritInc ? "#ffffff" : "#0f172a", "font-size": "8.2", "font-weight": "800", "text-anchor": "middle" }, inner).textContent = labelTxt;
     }
 
     // Floating "↻ Poll Now" button above every device node
@@ -880,12 +888,13 @@ function renderTopology() {
       }
     });
 
-    // Break badge overlay on failing node
+    // Break badge overlay on failing node (wrapped so pulse animation never overrides translate!)
     if (trace && ((trace.break_point && trace.break_point.device_id === d.id) || (trace.return_break_point && trace.return_break_point.device_id === d.id))) {
       const stage = trace.break_point?.device_id === d.id ? trace.break_point.stage : trace.return_break_point.stage;
-      const bg = el("g", { class: "break-badge", transform: `translate(${NODE_W / 2 - 12}, ${-NODE_H / 2 - 2})` }, g);
-      el("rect", { x: -34, y: -11, width: 68, height: 20, rx: 10, fill: "#ef4444", stroke: "#fecaca", "stroke-width": 1.2 }, bg);
-      el("text", { x: 0, y: 3, fill: "#fff", "font-size": "9", "font-weight": "800", "text-anchor": "middle" }, bg).textContent = `BREAK:${stage.slice(0, 6)}`;
+      const bg = el("g", { transform: `translate(${NODE_W / 2 - 22}, ${NODE_H / 2 + 10})` }, g);
+      const inner = el("g", { class: "break-badge" }, bg);
+      el("rect", { x: -38, y: -9, width: 76, height: 18, rx: 9, fill: "#ef4444", stroke: "#fecaca", "stroke-width": 1.2 }, inner);
+      el("text", { x: 0, y: 3, fill: "#fff", "font-size": "8.4", "font-weight": "800", "text-anchor": "middle" }, inner).textContent = `BREAK:${stage.slice(0, 6)}`;
     }
 
     g.addEventListener("mousedown", (ev) => {
@@ -1010,8 +1019,18 @@ function updateHighlightClassesOnly() {
       else g.classList.add("dimmed");
     }
   });
+  document.querySelectorAll("#edgesLayer .edge-line[data-edge]").forEach((edgeEl) => {
+    const eid = edgeEl.dataset.edge;
+    const isDisc = Boolean(edgeEl.dataset.discSrc);
+    const isHl = hl.active && (hl.edges.has(eid) || (isDisc && hl.devs.has(edgeEl.dataset.discSrc)));
+    edgeEl.classList.toggle("edge-connected-hl", isHl && !isDisc);
+    edgeEl.classList.toggle("edge-dimmed", hl.active && !isHl);
+  });
   document.querySelectorAll("#nodesLayer .node-discovered").forEach((g) => {
-    g.classList.toggle("dimmed", hl.active);
+    const id = g.dataset.disc;
+    const isHl = hl.active && hl.devs.has(id);
+    g.classList.toggle("connected-hl", isHl);
+    g.classList.toggle("dimmed", hl.active && !isHl);
   });
 }
 
@@ -1058,8 +1077,14 @@ function showVipTooltip(ev, v) {
 function moveTooltip(ev) {
   const tt = document.getElementById("hoverTooltip");
   const wrap = document.querySelector(".canvas-container").getBoundingClientRect();
-  tt.style.left = `${ev.clientX - wrap.left + 14}px`;
-  tt.style.top = `${ev.clientY - wrap.top + 14}px`;
+  const tw = tt.offsetWidth || 260;
+  const th = tt.offsetHeight || 130;
+  let left = ev.clientX - wrap.left + 16;
+  let top = ev.clientY - wrap.top + 16;
+  if (left + tw > wrap.width - 12) left = Math.max(12, ev.clientX - wrap.left - tw - 16);
+  if (top + th > wrap.height - 12) top = Math.max(12, ev.clientY - wrap.top - th - 16);
+  tt.style.left = `${left}px`;
+  tt.style.top = `${top}px`;
 }
 function hideTooltip() {
   document.getElementById("hoverTooltip").classList.add("hidden");

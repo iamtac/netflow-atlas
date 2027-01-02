@@ -194,18 +194,32 @@ class AppStorage:
 
     def upsert_device(self, device: DeviceRecord) -> None:
         with self._connect() as conn:
-            # Preserve dragged canvas coordinates when re-polling or re-importing an existing device
-            if device.x is None or device.y is None:
-                prev = conn.execute("SELECT payload FROM devices WHERE id = ?", (device.id,)).fetchone()
-                if prev:
+            prev_row = conn.execute("SELECT id, payload FROM devices WHERE id = ?", (device.id,)).fetchone()
+            # Prevent duplicate router/device rows in the same lab with the exact same mgmt_ip
+            if not prev_row and device.mgmt_ip:
+                lab = device.lab_id or "sample"
+                for row in conn.execute("SELECT id, payload FROM devices").fetchall():
                     try:
-                        prev_data = json.loads(prev["payload"])
-                        if device.x is None and prev_data.get("x") is not None:
-                            device.x = prev_data["x"]
-                        if device.y is None and prev_data.get("y") is not None:
-                            device.y = prev_data["y"]
+                        cand = json.loads(row["payload"])
                     except Exception:
-                        pass
+                        continue
+                    if (cand.get("lab_id") or "sample") == lab and cand.get("mgmt_ip") == device.mgmt_ip:
+                        prev_row = row
+                        device.id = row["id"]
+                        break
+
+            # Preserve dragged canvas coordinates & existing company when re-polling/re-importing
+            if prev_row:
+                try:
+                    prev_data = json.loads(prev_row["payload"])
+                    if device.x is None and prev_data.get("x") is not None:
+                        device.x = prev_data["x"]
+                    if device.y is None and prev_data.get("y") is not None:
+                        device.y = prev_data["y"]
+                    if (not device.company or device.company == "Default") and prev_data.get("company"):
+                        device.company = prev_data["company"]
+                except Exception:
+                    pass
             conn.execute(
                 """
                 INSERT INTO devices (id, hostname, vendor, role, source_type, payload, updated_at)
@@ -234,6 +248,39 @@ class AppStorage:
             cur = conn.execute("DELETE FROM devices WHERE id = ?", (device_id,))
             conn.commit()
             return cur.rowcount > 0
+
+    def deduplicate_devices(self, lab_id: Optional[str] = None) -> int:
+        """Merge duplicate device entries in the same lab sharing identical non-empty mgmt_ip or hostname."""
+        devs = self.list_devices(lab_id=lab_id)
+        src_rank = {"live_ssh": 3, "live_api": 3, "offline_import": 2, "sample": 1}
+
+        def score(d: DeviceRecord) -> tuple:
+            richness = len(d.interfaces) * 3 + len(d.routes) * 2 + len(d.policies) + len(d.arp_table) + len(d.mac_table)
+            has_pos = 1 if (d.x is not None and d.y is not None) else 0
+            return (src_rank.get(d.source_type, 0), richness, has_pos)
+
+        groups: Dict[tuple, List[DeviceRecord]] = {}
+        for d in devs:
+            key = (d.lab_id or "sample", d.mgmt_ip.strip() if d.mgmt_ip else f"host:{d.hostname.lower()}")
+            groups.setdefault(key, []).append(d)
+
+        removed = 0
+        for _, items in groups.items():
+            if len(items) <= 1:
+                continue
+            items_sorted = sorted(items, key=score, reverse=True)
+            keeper = items_sorted[0]
+            for dup in items_sorted[1:]:
+                if keeper.x is None and dup.x is not None:
+                    keeper.x = dup.x
+                if keeper.y is None and dup.y is not None:
+                    keeper.y = dup.y
+                if (not keeper.company or keeper.company == "Default") and dup.company and dup.company != "Default":
+                    keeper.company = dup.company
+                self.delete_device(dup.id)
+                removed += 1
+            self.upsert_device(keeper)
+        return removed
 
     def clear_devices(self, only_source_type: Optional[str] = None, lab_id: Optional[str] = None) -> None:
         if lab_id:

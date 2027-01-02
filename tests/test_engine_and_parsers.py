@@ -729,6 +729,42 @@ C       192.168.162.0/24 is directly connected, port1
         self.assertFalse(any(l["id"] == lid for l in client.get("/api/labs").json()))
         self.assertEqual(len(client.get("/api/topology?lab_id=sample").json()["devices"]), 9)
 
+    def test_duplicate_router_prevention_by_mgmt_ip(self) -> None:
+        client = self._authed_client()
+        lid = client.post("/api/labs", json={"name": "Dedup Test Lab", "company": "Test"}).json()["id"]
+        try:
+            # 1. Saving same router twice with different hostnames but identical mgmt_ip updates in place
+            c1 = client.post("/api/credentials", json={
+                "hostname": "R1-OLD", "mgmt_ip": "192.0.2.77", "vendor": "cisco_ios",
+                "lab_id": lid, "username": "admin", "password": "pw1", "persist_credentials": False,
+            }).json()
+            c2 = client.post("/api/credentials", json={
+                "hostname": "R1-NEW", "mgmt_ip": "192.0.2.77", "vendor": "cisco_ios",
+                "lab_id": lid, "username": "admin", "password": "", "persist_credentials": False,
+            }).json()
+            self.assertEqual(c1["id"], c2["id"])
+            self.assertTrue(c2["has_password"])  # Preserved secret when password left blank!
+            client.delete(f"/api/credentials/{c1['id']}")
+
+            # 2. Importing same router twice with different hostnames but same mgmt_ip keeps 1 device + position
+            client.post("/api/devices/import-offline", json={
+                "hostname": "GW-192-0-2-77", "vendor": "cisco_ios", "mgmt_ip": "192.0.2.77",
+                "lab_id": lid, "raw_text": "interface Gi0/0\n ip address 192.0.2.77 255.255.255.0\n",
+            })
+            d1 = client.get(f"/api/topology?lab_id={lid}").json()["devices"][0]
+            client.patch(f"/api/devices/{d1['id']}/position", json={"x": 420, "y": 310})
+            client.post("/api/devices/import-offline", json={
+                "hostname": "CORE-R1", "vendor": "cisco_ios", "mgmt_ip": "192.0.2.77",
+                "lab_id": lid, "raw_text": "interface Gi0/0\n ip address 192.0.2.77 255.255.255.0\n",
+            })
+            devs = client.get(f"/api/topology?lab_id={lid}").json()["devices"]
+            self.assertEqual(len(devs), 1)
+            self.assertEqual(devs[0]["hostname"], "CORE-R1")
+            self.assertEqual(devs[0]["x"], 420)
+            self.assertEqual(devs[0]["y"], 310)
+        finally:
+            client.delete(f"/api/labs/{lid}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
