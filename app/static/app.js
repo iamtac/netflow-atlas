@@ -259,7 +259,10 @@ function computeDiscoveredPositions(devMap) {
   const nonGwNodes = discNodes.filter((dn) => !dn.is_gateway);
   const gwByIdx = [];
   gwNodes.forEach((gw) => {
-    const parentEdges = (state.topology.edges || []).filter((e) => e.details && e.details.discovered && e.target === gw.id && devMap.has(e.source));
+    const parentEdges = (state.topology.edges || []).filter((e) =>
+      e.details && e.details.discovered && e.target === gw.id && devMap.has(e.source) &&
+      (state.showDiscovered || (e.details.direction === "uplink" && String(e.details.source_via || "").startsWith("ROUTE")))
+    );
     const parents = parentEdges.map((e) => devMap.get(e.source));
     let px = 460, py = -20;
     if (parents.length) {
@@ -721,7 +724,14 @@ function renderTopology() {
 
   // Group parallel edges between same pair (managed edges only)
   const managedEdges = state.topology.edges.filter((e) => !(e.details && e.details.discovered));
-  const discEdges = visDisc.length ? state.topology.edges.filter((e) => e.details && e.details.discovered && visDiscIds.has(e.target)) : [];
+  // When Auto-Discover is OFF, only draw edges to Unmapped GW from devices that actually route to it (not bare ARP!)
+  const discEdges = visDisc.length
+    ? state.topology.edges.filter((e) => {
+        if (!e.details || !e.details.discovered || !visDiscIds.has(e.target)) return false;
+        if (state.showDiscovered) return true;
+        return e.details.direction === "uplink" && String(e.details.source_via || "").startsWith("ROUTE");
+      })
+    : [];
   const pairCounts = new Map();
   const pairIdx = new Map();
   for (const e of managedEdges) {
