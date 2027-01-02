@@ -238,10 +238,24 @@ class CiscoIosAdapter(VendorAdapter):
         for m in re.finditer(r"^\s*\*?\s*(\d+)\s+([0-9a-fA-F]{4}\.[0-9a-fA-F]{4}\.[0-9a-fA-F]{4}|[0-9a-fA-F:]{17})\s+\S+\s+(?:\S+\s+)*?((?:Gi|Te|Fa|Eth|Po|Twe|Hu)\S+)", combined, re.M):
             mac_table.append(MacEntry(vlan=int(m.group(1)), mac=m.group(2), interface=m.group(3)))
 
-        # Parse CDP/LLDP neighbor hostnames
-        for m in re.finditer(r"Device ID:\s*(\S+).*?Interface:\s*([^,\s]+),\s*Port ID.*?:\s*(\S+)", combined, re.S):
+        # Parse CDP neighbor detail blocks (includes remote IP to prevent duplicate ghost nodes!)
+        for blk in re.split(r"(?m)^Device ID:\s*", combined)[1:]:
+            lines = blk.splitlines()
+            if not lines:
+                continue
+            rdev = lines[0].strip().split()[0]
+            if_m = re.search(r"Interface:\s*([^,\s]+),\s*Port ID.*?:\s*(\S+)", blk)
+            if not if_m:
+                continue
+            ip_m = re.search(r"IP address:\s*(\d+\.\d+\.\d+\.\d+)", blk)
             neighbors.append(
-                NeighborEntry(local_interface=m.group(2), remote_device=m.group(1), remote_interface=m.group(3), protocol="cdp")
+                NeighborEntry(
+                    local_interface=if_m.group(1),
+                    remote_device=rdev,
+                    remote_interface=if_m.group(2),
+                    remote_ip=ip_m.group(1) if ip_m else None,
+                    protocol="cdp",
+                )
             )
         # Parse LLDP detail blocks
         for blk in re.split(r"(?m)^Local Intf:\s*", combined)[1:]:
@@ -251,9 +265,16 @@ class CiscoIosAdapter(VendorAdapter):
             lif = lines[0].strip()
             sys_m = re.search(r"System Name:\s*(\S+)", blk)
             pid_m = re.search(r"Port id:\s*(\S+)", blk)
+            ip_m = re.search(r"IP:\s*(\d+\.\d+\.\d+\.\d+)", blk)
             if sys_m:
                 neighbors.append(
-                    NeighborEntry(local_interface=lif, remote_device=sys_m.group(1), remote_interface=pid_m.group(1) if pid_m else "", protocol="lldp")
+                    NeighborEntry(
+                        local_interface=lif,
+                        remote_device=sys_m.group(1),
+                        remote_interface=pid_m.group(1) if pid_m else "",
+                        remote_ip=ip_m.group(1) if ip_m else None,
+                        protocol="lldp",
+                    )
                 )
 
         # Parse VLAN brief

@@ -136,12 +136,14 @@ def build_topology(
                 )
             )
 
-    # 3. L2 CDP/LLDP Neighbors (between managed devices)
+    # 3. L2 CDP/LLDP Neighbors (between managed devices — match by hostname OR IP!)
     for dev in devices:
         for nbr in dev.neighbors:
             rdev = by_host.get(nbr.remote_device.lower())
             if not rdev:
                 rdev = by_host.get(nbr.remote_device.split(".")[0].lower())
+            if not rdev and nbr.remote_ip:
+                rdev = ip_owner.get(nbr.remote_ip)
             if not rdev or rdev.id == dev.id:
                 continue
             pair = sorted([dev.id, rdev.id])

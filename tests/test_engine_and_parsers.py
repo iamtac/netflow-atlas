@@ -647,13 +647,20 @@ C       192.168.162.0/24 is directly connected, port1
         self.assertIn("CORE-SW-01", f_hosts)
         self.assertGreaterEqual(len(f_dedges), 4)
 
-        # 3. Cisco IOS LLDP detail block & HP/Aruba LLDP table parsing
+        # 3. Cisco IOS LLDP detail block, CDP remote_ip deduplication & HP/Aruba LLDP table parsing
         ios = get_adapter(VendorType.CISCO_IOS).parse(
             "R1",
-            {"lldp": "Local Intf: Gi0/1\nPort id: eth0\nSystem Name: UNMANAGED-FW\n"},
+            {
+                "lldp": "Local Intf: Gi0/1\nPort id: eth0\nSystem Name: UNMANAGED-FW\n",
+                "cdp": "Device ID: R-6.lab.local\nEntry address(es):\n  IP address: 192.168.162.12\nInterface: FastEthernet0/0,  Port ID (outgoing port): FastEthernet0/0\n",
+            },
         )
-        self.assertEqual(len(ios.neighbors), 1)
-        self.assertEqual(ios.neighbors[0].remote_device, "UNMANAGED-FW")
+        self.assertEqual(len(ios.neighbors), 2)
+        cdp_n = next(n for n in ios.neighbors if n.protocol == "cdp")
+        self.assertEqual(cdp_n.remote_device, "R-6.lab.local")
+        self.assertEqual(cdp_n.remote_ip, "192.168.162.12")
+        lldp_n = next(n for n in ios.neighbors if n.protocol == "lldp")
+        self.assertEqual(lldp_n.remote_device, "UNMANAGED-FW")
         aruba = get_adapter(VendorType.HP_ARUBA).parse(
             "SW1",
             {"lldp": "1/1/48  00:11:22:33:44:55  port3  DC-EDGE-FGT\n"},
