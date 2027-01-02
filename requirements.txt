@@ -4,5 +4,6 @@ pydantic>=2.9.0
 httpx>=0.27.0
 cryptography>=43.0.0
 python-multipart>=0.0.12
-# Optional live SSH dependency (installs automatically when wheels are available):
+# Optional live SSH dependency (pin paramiko <4 so legacy Cisco/ASA/FortiGate/lab devices with SHA-1 KEX & ssh-rsa still connect):
 netmiko>=4.4.0
+paramiko>=3.5.1,<4.0

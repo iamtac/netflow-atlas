@@ -10,10 +10,57 @@ from app.models import DeviceRecord, DeviceRole, VendorType
 from app.parsers.registry import get_adapter
 
 
+def _is_ssh_algo_mismatch(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return any(
+        tok in msg
+        for tok in (
+            "incompatible ssh peer",
+            "no acceptable kex",
+            "no acceptable host key",
+            "no acceptable cipher",
+            "no acceptable mac",
+            "no existing session",
+        )
+    )
+
+
+def _open_netmiko_with_legacy_fallback(conn_params: Dict[str, Any]):
+    """Connect via Netmiko; if a legacy network device rejects modern-only SSH KEX/keys, retry with legacy algorithms."""
+    from netmiko import ConnectHandler  # type: ignore
+
+    try:
+        return ConnectHandler(**conn_params)
+    except Exception as exc:
+        if not _is_ssh_algo_mismatch(exc):
+            raise
+        try:
+            import paramiko  # type: ignore
+
+            kex_info = getattr(paramiko.Transport, "_kex_info", {})
+            p_ver = getattr(paramiko, "__version__", "unknown")
+        except Exception:
+            raise exc
+
+        if "diffie-hellman-group14-sha1" not in kex_info:
+            raise RuntimeError(
+                f"{exc} — Installed Paramiko {p_ver} removed legacy SHA-1 KEX algorithms "
+                "(diffie-hellman-group14-sha1 / group1-sha1) required by this device. "
+                'Fix by running: .\\.venv\\Scripts\\python.exe -m pip install "paramiko>=3.5.1,<4.0" '
+                "(Linux: ./.venv/bin/python -m pip install \"paramiko>=3.5.1,<4.0\") and restarting NetFlow Atlas."
+            ) from exc
+
+        # Paramiko 3.x has legacy SHA-1 KEX & ssh-rsa implementations — retry with them enabled.
+        legacy_params = dict(conn_params)
+        legacy_params["disabled_algorithms"] = {}
+        legacy_params["conn_timeout"] = max(int(conn_params.get("conn_timeout", 15)), 20)
+        return ConnectHandler(**legacy_params)
+
+
 def _pull_ssh_sync(cred: Dict[str, Any]) -> Tuple[Dict[str, str], str]:
     """Pull live CLI outputs from a network device using Netmiko."""
     try:
-        from netmiko import ConnectHandler  # type: ignore
+        import netmiko  # noqa: F401
     except ImportError as exc:
         raise RuntimeError(
             "Netmiko is not installed. Run `pip install netmiko` to enable live SSH pulling."
@@ -35,7 +82,7 @@ def _pull_ssh_sync(cred: Dict[str, Any]) -> Tuple[Dict[str, str], str]:
     }
 
     outputs: Dict[str, str] = {}
-    with ConnectHandler(**conn_params) as conn:
+    with _open_netmiko_with_legacy_fallback(conn_params) as conn:
         if conn_params.get("secret"):
             try:
                 conn.enable()
